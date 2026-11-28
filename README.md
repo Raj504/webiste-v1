@@ -241,8 +241,17 @@ POST /auth/register/owner            register owner + gym + default plans
 POST /auth/login/send-otp            send OTP for login
 POST /auth/login                     verify OTP → returns access_token
 
-GET  /gyms/nearby                    haversine search ?lat=&lng=&radius=
+GET  /gyms/nearby                    haversine search ?lat=&lng=&radius= (radius capped at 50km)
 GET  /gyms/{id}/plans                get plans for a gym
+GET  /gyms/{id}                      gym detail — public so travellers can read a
+                                     listing before signing up. Response is built
+                                     field by field in GymController::show(), NOT
+                                     returned as the model: qr_token (the check-in
+                                     secret) and upi_id (the owner's payout handle)
+                                     must never go out on this route. `owner` and
+                                     `upi_id` are added back only when the caller is
+                                     that gym's own owner, because the owner Settings
+                                     screen reads them from here.
 
 POST /webhooks/razorpay              Razorpay server-to-server event (payment.captured) — see Payment Flow
 ```
@@ -252,7 +261,6 @@ POST /webhooks/razorpay              Razorpay server-to-server event (payment.ca
 ```
 POST /auth/logout                    revoke token
 GET  /auth/me                        current user info
-GET  /gyms/{id}                      gym detail
 PUT  /gyms/{id}                      update gym info
 POST /gyms/{id}/operating-hours      save week schedule
 GET  /gyms/{id}/operating-hours      read week schedule
