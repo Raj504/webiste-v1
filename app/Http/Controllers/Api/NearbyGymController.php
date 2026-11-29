@@ -28,6 +28,9 @@ class NearbyGymController extends Controller
                   ), 2
                 ) AS distance_km
             ", [$lat, $lng, $lat])
+            // Eager loaded: the card shows today's hours and the amenity
+            // chips, and a lazy load here would be one extra query per gym.
+            ->with(['operatingHours', 'amenities'])
             ->where('status', 'active')
             ->having('distance_km', '<=', $radius)
             ->orderBy('distance_km')
@@ -42,6 +45,20 @@ class NearbyGymController extends Controller
                 'area'         => $gym->area,
                 'distance_km'  => (float) $gym->distance_km,
                 'monthly_rate' => (int) $gym->monthly_rate,
+
+                'amenities' => $gym->amenities->map(fn($amenity) => [
+                    'id'   => $amenity->id,
+                    'name' => $amenity->name,
+                    'icon' => $amenity->icon,
+                ])->values(),
+
+                'operating_hours' => $gym->operatingHours->map(fn($hour) => [
+                    'day'    => $hour->day,
+                    'open'   => $hour->open_time,
+                    'close'  => $hour->close_time,
+                    'closed' => (bool) $hour->is_closed,
+                ])->values(),
+
                 'pricing'      => [
                     'per_day' => (int) round($gym->monthly_rate * 0.10),
                     '3_days'  => (int) round($gym->monthly_rate * 0.25),
