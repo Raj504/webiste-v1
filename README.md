@@ -117,7 +117,32 @@ gym-website/                  ← Laravel project root
 | description | text | nullable |
 | created_at, updated_at, deleted_at | timestamps | soft deletes |
 
-Media columns (`cover_photo`, `photos`, `videos`) described in older docs were never actually built — no migration or controller for them exists in this repo. Treat any prior mention of a Media API as aspirational, not shipped.
+Gym photos live in their own `gym_images` table (below), not in columns on `gyms`. A `videos` column described in older docs was never built.
+
+### `gym_images`
+| Column | Type | Notes |
+|--------|------|-------|
+| id | bigint | PK |
+| gym_id | FK → gyms | cascade delete |
+| path | string | path on the `public` disk, e.g. `gym-images/abc.jpg` — never a full URL |
+| sort_order | smallint | lower shows first; position 0 is the cover photo |
+| created_at, updated_at | timestamps | |
+
+Indexed on `(gym_id, sort_order)` — every read is "this gym's photos, in order".
+
+Which disk the files go to is `config/filesystems.gym_images`, set by `GYM_IMAGES_DISK` (default `public`). `GymImage::disk()` is the single place that reads it — the controller and the model both call it, so they cannot drift apart.
+
+- **`public` (default)** — files land in `storage/app/public/gym-images`, so **`php artisan storage:link` must have been run on the server** or every photo 404s. `GymImage::url()` builds the browser URL with `asset()`, which follows the host of the incoming request; `Storage::url()` would hand back a stale `APP_URL` instead.
+- **`r2`** — Cloudflare R2, configured by `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, `R2_ENDPOINT` and `R2_PUBLIC_URL`. Needs `league/flysystem-aws-s3-v3` (already in `composer.json`). URLs come from the disk's configured `url`.
+
+Two R2 quirks are baked into `config/filesystems.php` and must not be "fixed":
+
+- The `r2` disk has **no `visibility` key**. R2 ignores the `x-amz-acl` header and answers `NotImplemented`, so asking for public visibility makes every upload fail. Make the *bucket* public in the Cloudflare dashboard instead.
+- `region` is the literal string `auto`. R2 has no regions.
+
+Switching disks only affects new uploads. The database stores a path, never a URL, so moving to R2 means copying the existing files to the same paths inside the bucket — no database change.
+
+A gym keeps at most `GymImage::MAX_PER_GYM` (8) photos. Both `GET /gyms/{id}` and `GET /gyms/nearby` return a `photos` array of URLs, cover photo first, empty when the owner has not uploaded any.
 
 ### `gym_plans`
 | Column | Type | Notes |
@@ -284,6 +309,11 @@ DELETE /owner/gym/plans/{planId}              delete custom plan (not defaults)
 GET    /owner/gym/amenities                   all amenities + is_selected per gym
 POST   /owner/gym/amenities/sync              save selection {amenity_ids: []}
 POST   /owner/gym/amenities/custom            add new amenity to global list {name, icon}
+
+GET    /owner/gym/images                    list this gym's photos + max_count
+POST   /owner/gym/images                    upload photos, multipart images[] (JPG/PNG/WebP, 4MB each)
+POST   /owner/gym/images/reorder            set display order {image_ids: []} — first id becomes the cover
+DELETE /owner/gym/images/{imageId}          delete one photo (removes the file too)
 
 GET    /owner/gym/members                     list members (manual + booking-sourced), soonest due first
 POST   /owner/gym/members                     add member, or renew if phone already exists {name, phone, email?, start_date, duration_type, custom_days?, notes?}
@@ -484,7 +514,7 @@ MAIL_PASSWORD=...
 MAIL_FROM_ADDRESS=...
 ```
 
-`CLOUDINARY_*` vars from older docs are not needed — the media upload feature they were for was never actually built (see the `gyms` table note above).
+`CLOUDINARY_*` vars from older docs are not needed — gym photos go to the local `public` disk or to Cloudflare R2, never Cloudinary (see the `gym_images` table above). `GYM_IMAGES_DISK` picks which; the `R2_*` vars are only read when it is set to `r2`.
 
 ---
 
@@ -494,6 +524,7 @@ MAIL_FROM_ADDRESS=...
 - OTP auth (send, verify, register traveler, register owner, login, logout)
 - Gym registration with default plans seeded
 - Operating hours, gym plans, amenities — owner CRUD
+- **Gym photos** — owner uploads up to 8 in Gym Settings → Photos; cover photo shows on search cards and at the top of the gym page
 - Razorpay payment — checkout flow + webhook safety-net, booking + settlement record
 - **Gym Members (owner CRM)** — manual add/renew, auto-sync from bookings, owner-triggered email reminders
 - **Admin settlements panel** — manual payout tracking

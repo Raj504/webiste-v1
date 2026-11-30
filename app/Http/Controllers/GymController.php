@@ -56,7 +56,7 @@ class GymController extends Controller
      */
     public function show(Request $request, $id)
     {
-        $gym = Gym::with(['amenities', 'operatingHours'])
+        $gym = Gym::with(['amenities', 'operatingHours', 'images'])
             ->where('status', 'active')
             ->findOrFail($id);
 
@@ -71,6 +71,10 @@ class GymController extends Controller
             'lng'          => (float) $gym->lng,
             'monthly_rate' => (int) $gym->monthly_rate,
             'pricing'      => $gym->pricing,
+
+            // Cover photo first. Empty array when the owner has not uploaded
+            // any yet — the frontend falls back to its own placeholder.
+            'photos'       => $gym->photoUrls(),
 
             // The owner maintains this under "public gym listing information",
             // so it is the gym's contact number, not a private one.

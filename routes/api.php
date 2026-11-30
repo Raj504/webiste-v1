@@ -7,6 +7,7 @@ use App\Http\Controllers\Api\NearbyGymController;
 use App\Http\Controllers\GymController;
 use App\Http\Controllers\Api\Owner\GymPlanController;
 use App\Http\Controllers\Api\Owner\GymAmenityController;
+use App\Http\Controllers\Api\Owner\GymImageController;
 use App\Http\Controllers\Api\Owner\GymMemberController;
 use App\Http\Controllers\Api\Owner\InvoiceController;
 use App\Http\Controllers\Api\Owner\BookingController as OwnerBookingController;
@@ -84,6 +85,13 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get(  '/',        [GymAmenityController::class, 'index']);     // GET all + selected
         Route::post( '/sync',    [GymAmenityController::class, 'sync']);      // save selection
         Route::post( '/custom',  [GymAmenityController::class, 'addCustom']); // add new amenity
+    });
+
+    Route::prefix('owner/gym/images')->group(function () {
+        Route::get(   '/',         [GymImageController::class, 'index']);
+        Route::post(  '/',         [GymImageController::class, 'store']);    // multipart images[]
+        Route::post(  '/reorder',  [GymImageController::class, 'reorder']);  // first id = cover photo
+        Route::delete('/{imageId}', [GymImageController::class, 'destroy']);
     });
 
     Route::prefix('owner/gym/members')->group(function () {

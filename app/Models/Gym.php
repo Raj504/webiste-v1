@@ -85,6 +85,22 @@ class Gym extends Model
         return $this->hasMany(GymOperatingHour::class);
     }
 
+    /**
+     * Photos the owner uploaded, cover photo first.
+     */
+    public function images(): HasMany
+    {
+        return $this->hasMany(GymImage::class)->orderBy('sort_order')->orderBy('id');
+    }
+
+    /**
+     * Just the URLs, in display order — what every API response sends out.
+     */
+    public function photoUrls(): array
+    {
+        return $this->images->map(fn($image) => $image->url())->values()->all();
+    }
+
     public function amenities(): BelongsToMany
     {
         return $this->belongsToMany(Amenity::class, 'gym_amenity');
