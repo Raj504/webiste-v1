@@ -140,6 +140,8 @@ Two R2 quirks are baked into `config/filesystems.php` and must not be "fixed":
 - The `r2` disk has **no `visibility` key**. R2 ignores the `x-amz-acl` header and answers `NotImplemented`, so asking for public visibility makes every upload fail. Make the *bucket* public in the Cloudflare dashboard instead.
 - `region` is the literal string `auto`. R2 has no regions.
 
+Verify a setup with `php artisan gym:check-r2`. It writes one test file, reads it back, loads it over the public URL a browser would use, then deletes it. Run it after filling in `.env` and again on the server after a deploy — it reports which of the five settings are set (never their values), and catches the common case where uploads succeed but photos 404 because the bucket's public access was never switched on.
+
 Switching disks only affects new uploads. The database stores a path, never a URL, so moving to R2 means copying the existing files to the same paths inside the bucket — no database change.
 
 A gym keeps at most `GymImage::MAX_PER_GYM` (8) photos. Both `GET /gyms/{id}` and `GET /gyms/nearby` return a `photos` array of URLs, cover photo first, empty when the owner has not uploaded any.

@@ -5,6 +5,9 @@
 /vendor
 .env
 .env.backup
+# Any other .env variant (backups, .env.local) holds real credentials too.
+.env.*
+!.env.example
 .phpunit.result.cache
 docker-compose.override.yml
 Homestead.json
