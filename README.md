@@ -412,9 +412,12 @@ Internal tool (`/admin/settlements`, Basic Auth) for Raj to manually mark gym-ow
 ```bash
 git pull origin main
 composer install --no-dev --optimize-autoloader
+php artisan migrate --force
 php artisan config:cache
 php artisan route:cache
 ```
+`migrate --force` was added 2026-12-04. Before that the workflow never migrated, so a pushed migration silently did not run on the server: the `gym_images` table was missing and `/api/owner/gym/images` answered `server_error` while the code and routes looked perfectly deployed. Because migrations now run automatically on every push to `main`, treat a destructive migration (dropping or renaming a column) as a release that needs a backup first - the pipeline will not stop to ask.
+
 No rsync anymore (the old Hostinger pipeline's rsync-wiped-other-sites landmine is moot — the deploy mechanism itself changed, not just a flag).
 
 **Note:** this workflow has no explicit "Setup PHP" step — it uses whatever `php`/`composer` the SSH session resolves to on the Webeyesoft server. If you ever see version-mismatch weirdness after a deploy, check that first (`php -v` over SSH) rather than assuming it's a code issue.
