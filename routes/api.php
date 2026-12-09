@@ -15,7 +15,9 @@ use App\Http\Controllers\Api\Owner\DashboardController;
 use App\Http\Controllers\Api\Owner\QrCodeController;
 use App\Http\Controllers\Api\CheckInController;
 use App\Http\Controllers\Api\BookingController;
+use App\Http\Controllers\Api\PayoutController;
 use App\Http\Controllers\Api\RazorpayWebhookController;
+use App\Http\Controllers\Api\ReviewController;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -108,8 +110,25 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/{invoiceId}/download', [InvoiceController::class, 'download']);
     });
 
+    // Read-only on purpose. There is no endpoint to mark a payout as paid —
+    // moving money to a gym stays a human action outside this API.
+    Route::prefix('owner/gym/payouts')->group(function () {
+        Route::get('/summary', [PayoutController::class, 'summary']);
+        Route::get('/',        [PayoutController::class, 'index']);
+    });
+
     Route::prefix('owner/gym/bookings')->group(function () {
         Route::get('/', [OwnerBookingController::class, 'index']);
+    });
+
+    // The gym is resolved from the logged-in owner, so there is no gym id in
+    // the URL and an owner can only ever read their own gym's reviews.
+    Route::prefix('owner/gym/reviews')->group(function () {
+        Route::get('/summary', [ReviewController::class, 'summary']);
+        Route::get('/',        [ReviewController::class, 'index']);
+
+        Route::post('/{reviewId}/reply', [ReviewController::class, 'reply'])
+            ->whereNumber('reviewId');
     });
 
     Route::get('owner/gym/dashboard', [DashboardController::class, 'index']);
@@ -126,5 +145,9 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post( '/create-order',   [BookingController::class, 'createOrder']);
         Route::post( '/verify-payment', [BookingController::class, 'verifyPayment']);
     });
+
+    // A traveller posts a review. Allowed only if they have a paid booking at
+    // that gym — the controller checks that.
+    Route::post('reviews', [ReviewController::class, 'store']);
 
 });
