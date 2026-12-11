@@ -347,3 +347,352 @@ Could **not** verify:
   rather than the old page's "auto-transfer ... tomorrow 10 AM", because there
   is no payout automation and no transfer schedule in the codebase. If a
   schedule does exist somewhere I did not find, that line should say so.
+
+## 2026-12-11 — dynamic homepage cards
+
+The homepage's four gym cards were fully invented — "Iron Republic Fitness"
+★4.8 ₹299 in Indiranagar, "Tidewater Strength" ₹449, "Salt & Sweat" in Anjuna
+with 97 reviews, "Capital Barbell Club" in Hauz Khas with 254 reviews. Names,
+ratings, review counts, prices, opening hours, amenities and cities were all
+made up, as were the hero's "★ 4.7 avg gym rating", "8 Gyms live", "1,240
+Travelers trained" and "1 Cities live". All of it now comes from the database
+through one new public endpoint.
+
+### Files changed
+
+Backend (`C:\xampp\htdocs\Gym\gym-website`):
+
+- **Created** `app/Http/Controllers/Api/FeaturedGymController.php` — the public
+  endpoint.
+- **Created** `routes/featured.php` — temporary route file, see below for where
+  it belongs.
+- **Changed** `docs/agents/CHARLIE.md` — this section appended; the earlier
+  payouts section is untouched.
+
+Frontend (`C:\frontend`):
+
+- **Changed** `app/page.tsx` — added the types, the fetch, the loading/error/
+  empty states, a `GymBrandCard` component, and replaced the four hardcoded
+  `brand-card` blocks and the hero's hardcoded stats.
+
+Nothing else was touched. I did not open `routes/api.php`, `app/Models/Review.php`,
+`ReviewController`, `routes/reviews_v2.php`, `components/GymDetails.tsx`,
+`app/search/page.tsx` or any dashboard page. No migration was written and no
+schema changed. No CSS was added — the cards reuse the existing `brand-card`
+classes and the loading/error/empty states reuse the existing `.empty` class.
+No redux slice was added and the store root was not touched; the homepage uses
+local `useState`.
+
+### API contract
+
+**GET /api/gyms/featured** — public, no auth, no request body, no query
+params. Read-only.
+
+Success (200), `code` = `featured_gyms_fetched`, inside the project's standard
+`ApiResponse` envelope. This is the real response from the local database,
+copied from the run described further down:
+
+```json
+{
+  "success": true,
+  "code": "featured_gyms_fetched",
+  "message": "Featured gyms fetched.",
+  "data": {
+    "gyms": [
+      {
+        "id": 4,
+        "name": "Raj's Gym",
+        "city": "ranibagh",
+        "area": "sheetla mandir",
+        "cover_photo": null,
+        "price": {
+          "amount": 100,
+          "label": "Day pass",
+          "duration": 1,
+          "unit": "day",
+          "is_day_pass": true
+        },
+        "today_hours": {
+          "day": "Friday",
+          "open": "06:00:00",
+          "close": "22:00:00",
+          "closed": false
+        },
+        "amenities": [
+          { "id": 1, "name": "AC", "icon": "🧊" },
+          { "id": 2, "name": "Lockers", "icon": "🔒" },
+          { "id": 4, "name": "Parking", "icon": "🅿️" }
+        ],
+        "average_rating": 4.3,
+        "reviews_count": 6
+      }
+    ],
+    "stats": {
+      "active_gyms": 4,
+      "cities": 4,
+      "travelers_trained": 5,
+      "reviews_count": 18,
+      "average_rating": 4.1
+    }
+  }
+}
+```
+
+Field notes:
+
+- At most 4 gyms, all `status = 'active'`, best average rating first, ties
+  broken by id. 4 because the homepage grid holds four cards.
+- `cover_photo` — the first image in display order, as a URL, or `null` when
+  the owner has uploaded none. The card then falls back to its colour block.
+- `price` — see the next section. `null` when the gym has no enabled plan.
+- `today_hours` — `null` when the owner has set no row for today. The card then
+  says "Hours not listed" rather than inventing 6 AM – 10 PM.
+- `amenities` — at most three, each `{ id, name, icon }`.
+- `average_rating` — rounded to one decimal, or `null` when the gym has no
+  reviews. The card shows "New" for `null`, never a score of 0.
+- `reviews_count` — integer, 0 allowed.
+- `stats.average_rating` — the platform-wide average across all reviews, or
+  `null` when there are no reviews at all, in which case the hero drops the
+  "avg gym rating" line entirely.
+- Deliberately absent: `qr_token` (the check-in secret) and `upi_id`, same rule
+  as the public gym detail endpoint. Nothing here returns a gym model raw.
+
+There is no error path other than a 500 — the endpoint takes no input, so there
+is nothing to validate and nothing to 404 on. An empty database returns an
+empty `gyms` array with zeroed stats, not an error.
+
+### Where the route goes
+
+I did not edit `routes/api.php`. The route lives in `routes/featured.php` for
+now, holding exactly one line:
+
+```php
+Route::get('/gyms/featured', [FeaturedGymController::class, 'index']);
+```
+
+It belongs in the **public** section of `routes/api.php` — the block above
+`Route::middleware('auth:sanctum')` that already holds `/gyms/nearby`,
+`/gyms/{id}/plans` and `/gyms/{id}`. Put it **before**
+`Route::get('/gyms/{id}', ...)`. Today that ordering is not strictly required,
+because the `/gyms/{id}` route carries `->whereNumber('id')` and so cannot match
+the literal segment "featured" — but if that constraint is ever dropped, a
+later registration would be swallowed by the wildcard. ALPHA can inline it and
+delete `routes/featured.php`; the controller import to add is
+`use App\Http\Controllers\Api\FeaturedGymController;`.
+
+### How I resolved the price problem
+
+I read the real `gym_plans` rows before writing anything, and they are as
+uneven as you said:
+
+| gym | enabled plans |
+|-----|----------------|
+| 4 | 1 Day ₹100, 3 Day ₹250, 7 Day ₹500, 1 Month ₹1000 |
+| 1 | 10 Days Pass ₹350 only |
+| 3 | Month Pass ₹10000 only |
+| 2 | none at all |
+
+The column is `unit`, not `duration_unit`, and the controller uses `unit`
+throughout. The rule it implements, in `resolvePrice()`:
+
+1. Among the gym's **enabled** plans, prefer those with `unit = 'day'` and
+   `duration = 1`, and take the cheapest. Label: "Day pass".
+2. If there is no single-day plan, take the cheapest enabled plan of any
+   duration and label it with its real duration — "10-day pass ₹350",
+   "1-month pass ₹10,000". The card never implies that buys one day.
+3. If the gym has no enabled plan, `price` is `null` and the card prints
+   "No pass listed" with no number.
+
+A day rate is never synthesised by dividing a longer pass. The response also
+carries `is_day_pass`, `duration` and `unit` so the frontend can word things
+carefully without re-deriving the rule. Disabled plans are filtered out in the
+eager-load constraint, so a disabled plan's price can never reach a card.
+
+One consequence worth seeing: with real data the homepage now shows ₹100 for
+gym 4, "10-day pass ₹350" for gym 1, "1-month pass ₹10,000" for gym 3 and no
+price for gym 2. The ₹10,000 figure is honest but startling on a card that used
+to say ₹349. If that reads badly in the grid, the fix is for that gym's owner to
+add a day pass, not for this endpoint to divide.
+
+### Query shapes and indexes
+
+The list is one query plus one eager-load query per relation, regardless of how
+many gyms come back — no N+1 across plans, amenities, hours or photos:
+
+```sql
+select gyms.*,
+       (select avg(reviews.rating) from reviews
+         where reviews.gym_id = gyms.id) as reviews_avg_rating,
+       (select count(*) from reviews
+         where reviews.gym_id = gyms.id) as reviews_count
+  from gyms
+ where status = 'active' and gyms.deleted_at is null
+ order by reviews_avg_rating desc, id asc
+ limit 4;
+
+select * from gym_images   where gym_id in (?, ?, ?, ?) order by sort_order, id;
+select * from gym_plans    where gym_id in (?, ?, ?, ?) and is_enabled = 1;
+select * from gym_operating_hours where gym_id in (?, ?, ?, ?);
+select amenities.*, gym_amenity.gym_id as pivot_gym_id
+  from amenities join gym_amenity on amenities.id = gym_amenity.amenity_id
+ where gym_amenity.gym_id in (?, ?, ?, ?);
+```
+
+(`withAvg`/`withCount` compile to correlated subqueries like the two above.)
+
+Indexes used:
+
+- The four eager loads all filter `gym_id IN (...)`. Every one of those tables
+  declares `gym_id` with `foreignId()->constrained()`, and MySQL creates an
+  index for a foreign key column, so each is an index range scan, not a table
+  scan. The pivot `gym_amenity` likewise has an index on `gym_id`.
+- `reviews.gym_id` is a foreign key too, so both review subqueries seek on
+  `reviews_gym_id_foreign` — one indexed lookup per returned gym, which with
+  `LIMIT 4` is four lookups.
+- `gyms.status` has **no** index. The gyms table is small (4 rows locally, and
+  it only ever holds partner gyms) so this is a tiny scan today, and the
+  `LIMIT 4` caps the review subqueries regardless. If the gyms table ever grows
+  into the thousands, `ALTER TABLE gyms ADD INDEX gyms_status_idx (status);`
+  would be worth adding — plus noting that `ORDER BY reviews_avg_rating` is a
+  computed column and therefore always a sort, which no index can remove.
+  **I did not write that migration and ran nothing.**
+
+The hero stats are four more SQL aggregates, no rows loaded into PHP:
+
+```sql
+select count(*) from gyms where status = 'active' and deleted_at is null;
+select count(distinct LOWER(city)) from gyms where status = 'active' and deleted_at is null;
+select count(distinct user_id) from bookings where status = 'paid';
+select count(*) from reviews;
+select avg(rating) from reviews;
+```
+
+`count(distinct LOWER(city))` cannot use an index — it is a function on the
+column — but again the gyms table is tiny. `bookings.status` is an enum with no
+index; that one is the only stat query that will grow with usage, and it is a
+candidate for `(status, user_id)` if the bookings table gets large. Cities are
+lowercased before counting because owners type them by hand and the live data
+already mixes "Rishikesh" with "dehradun".
+
+### What I verified, and what I could not
+
+Verified:
+
+- **The endpoint's real output.** I instantiated the controller in
+  `php artisan tinker --execute` and printed `index()->getContent()` against the
+  local MySQL. Every SELECT, no writes — nothing in this controller can write.
+  The JSON above is that actual output. It confirms the three awkward cases:
+  gym 4 gets "Day pass ₹100", gym 1 gets "10-day pass ₹350", gym 3 gets
+  "1-month pass ₹10,000", and gym 2 comes back with `price: null`.
+- **The real data, before coding.** I read `gyms` (4 active), `gym_plans` (6
+  rows, the spread in the table above), `reviews` (18 rows, per-gym averages
+  3.75 / 4.25 / 3.75 / 4.33), `gym_amenity` (only gym 4 has any),
+  `gym_images` (**empty** — no gym has a photo locally), and
+  `gym_operating_hours`.
+- **The `day` column format.** It stores full capitalised English day names
+  ("Monday"). I checked rather than assumed, and the match is case-insensitive
+  against `now()->format('l')`. I also saw that gym 1 has rows for Monday and
+  Sunday only, which is why a missing row for today is handled as `null` rather
+  than treated as impossible.
+- `php -l` clean on both new PHP files.
+- `npx next build` in `C:\frontend` passes — compiled successfully, TypeScript
+  ran, all 18 pages generated, `/` included.
+- The frontend's base URL is not hardcoded: `app/page.tsx` imports
+  `axiosInstance` from `@/utils/axios/axiosClient`, which reads
+  `NEXT_PUBLIC_BACKEND_DEV_URL` / `NEXT_PUBLIC_BACKEND_PROD_URL`. That value
+  already ends in `/api`, which is why the page calls `/gyms/featured`.
+- Every CSS class the new card uses already exists in `app/globals.css`:
+  `brand-card`, the `--iron/--cobalt/--cream/--ink` variants,
+  `brand-card__hero/__badge/__badge--onink/__rating/__brand/__brand--onink/__body/__name/__meta/__tags/__tag/__price/__price-label/__cta`,
+  and `.empty` for the three states.
+
+Could **not** verify:
+
+- **The endpoint over HTTP.** `routes/featured.php` is not wired into
+  `routes/api.php` — you asked me not to touch that file — so there is no live
+  URL yet. I exercised the controller directly instead. Until ALPHA inlines the
+  route, the homepage will show its error state.
+- **The page in a browser.** `next build` type-checks but does not render.
+  Nobody has looked at the new cards, the loading state, the error state or the
+  empty state on screen. Two specific unknowns: how a ₹10,000 price and a
+  "No pass listed" card sit in the grid next to a ₹100 one, and the cover-photo
+  hero, which **has never been seen at all** because no gym in the local
+  database has an image. If a photo looks wrong behind the badge and rating
+  pill, that is the code path to look at first.
+- **Anything against the deployed backend.** Local MySQL only. I wrote nothing
+  to any database.
+- Whether BRAVO's reviews work changes the shape of `reviews` in a way that
+  affects `withAvg`. I read `app/Models/Review.php` and used it unmodified, but
+  BRAVO is editing in the same window, so if the reviews table gains a soft
+  delete or a moderation flag, the averages here would need the same filter.
+
+### Assumptions
+
+- **"A handful" means 4**, because the grid has four slots. It is a single
+  constant (`FeaturedGymController::LIMIT`) if you want 6 or 8.
+- **Order is best-rated first**, ties by id, with unreviewed gyms last (MySQL
+  puts NULL last on a `DESC` sort, so that falls out for free rather than
+  needing a trick). "Featured" could reasonably mean newest, or hand-picked by
+  an admin flag; there is no such flag in the schema, so rating was the only
+  honest ranking available.
+- **A gym with no reviews shows "New"**, not "★ 0". That felt like the only
+  non-lying option that still fills the badge's slot in the layout.
+- **I replaced "Travelers trained" and "Cities live" too**, which you did not
+  explicitly ask for. They sat in the same stat strip as "Gyms live": leaving
+  1,240 and 1 hardcoded beside a live count is exactly the failure your rule
+  describes. Travelers trained is now `count(distinct user_id)` over paid
+  bookings and **the real number is 5**, down from the invented 1,240. Cities
+  live is 4, up from 1. If 5 is too stark for a marketing hero, the honest fix
+  is to drop that stat, not to restore the fiction — but it is your call, and
+  removing it is a few lines in `app/page.tsx` and one field in the controller.
+- The whole hero stat strip and the "avg gym rating" chip are **hidden while
+  loading and hidden on error**, rather than animating up to a placeholder.
+  That means a visible pop-in on first paint. I preferred a late-appearing true
+  number to an instant false one.
+- Cards link to `/search/{id}` (the existing gym detail route) instead of the
+  old `/search?city=bengaluru` filters, since they now point at specific real
+  gyms.
+- `today_hours` uses the app's configured timezone via `now()`. Every gym is in
+  India so there is no per-gym timezone problem today, but a gym abroad would
+  show the wrong day.
+
+### Deliberately left out / still fiction
+
+- **The city ticker** (`Chennai · Udaipur · Manali · Kolkata · Ahmedabad ·
+  Bengaluru · Mumbai · Goa · Delhi · Pune`) is still a hardcoded list, and the
+  real active gyms are in Rishikesh, Dehradun, Haldwani and Ranibagh — not one
+  of those ten cities. It is `aria-hidden` decoration and out of the scope you
+  gave me, but it is the loudest remaining untruth on the page, and it sits two
+  sections above a now-real "4 Cities live". Worth a follow-up.
+- No admin "featured" flag, no pagination, no "view all" beyond the existing
+  link to `/search`.
+- The endpoint is uncached. It is five cheap queries; if the homepage gets real
+  traffic, a short `Cache::remember` around the whole payload would be the
+  obvious next step, but caching money-adjacent figures needs a deliberate TTL
+  decision, so I left it out.
+
+### Open risks
+
+- **A stale price is the one that matters.** The card shows a real plan price,
+  but if an owner changes a plan the homepage reflects it only on the next
+  request (fine today, since nothing is cached — this becomes a real risk the
+  moment caching is added). Worse in principle: nothing checks that the plan a
+  card advertises is the plan the booking flow will actually charge. The card
+  shows the cheapest enabled plan; the booking page lets the traveller pick.
+  Those are consistent today but they are two separate code paths reading the
+  same table.
+- **Rating is uncapped by review volume.** A gym with one five-star review
+  outranks a gym with twenty four-star reviews. With 18 reviews across 4 gyms
+  that is harmless; at scale a minimum-review threshold would be fairer.
+- **Cross-gym data exposure**: none that I can see. The endpoint is public by
+  design and returns only what a card prints — no owner phone, no `upi_id`, no
+  `qr_token`, no `user_id`. I checked that list deliberately because the public
+  gym detail endpoint has the same obligation.
+- **The frontend has no fallback by design.** If the endpoint 500s the section
+  shows an error and the hero stats vanish. That is louder than the old page,
+  which always looked fine because it was always lying. It is the correct
+  trade-off but it does mean a backend outage is now visible on the homepage.
+- `app/page.tsx` is a client component that fetches on mount, so the gym cards
+  are not in the server-rendered HTML. No SEO value was lost (the old cards were
+  fake gyms) but if these cards are ever meant to be indexed, this needs to
+  become a server component or an ISR fetch.

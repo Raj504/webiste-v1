@@ -56,7 +56,12 @@ class GymController extends Controller
      */
     public function show(Request $request, $id)
     {
+        // withCount/withAvg add two small subqueries to this one query, so the
+        // rating costs no extra round trip and no N+1. Both filter on gym_id,
+        // the leading column of the reviews table's (gym_id, created_at) index.
         $gym = Gym::with(['amenities', 'operatingHours', 'images'])
+            ->withCount('reviews')
+            ->withAvg('reviews', 'rating')
             ->where('status', 'active')
             ->findOrFail($id);
 
@@ -71,6 +76,12 @@ class GymController extends Controller
             'lng'          => (float) $gym->lng,
             'monthly_rate' => (int) $gym->monthly_rate,
             'pricing'      => $gym->pricing,
+
+            // Null and 0 when nobody has reviewed yet — never a made-up score.
+            'average_rating' => $gym->reviews_avg_rating != null
+                ? round((float) $gym->reviews_avg_rating, 1)
+                : null,
+            'reviews_count'  => (int) $gym->reviews_count,
 
             // Cover photo first. Empty array when the owner has not uploaded
             // any yet — the frontend falls back to its own placeholder.

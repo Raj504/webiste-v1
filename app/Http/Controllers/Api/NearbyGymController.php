@@ -31,6 +31,11 @@ class NearbyGymController extends Controller
             // Eager loaded: the card shows today's hours and the amenity
             // chips, and a lazy load here would be one extra query per gym.
             ->with(['operatingHours', 'amenities', 'images'])
+            // Two subqueries inside this same query, so the rating on every
+            // card costs no extra round trip and no N+1. Both filter on
+            // gym_id, the leading column of the reviews index.
+            ->withCount('reviews')
+            ->withAvg('reviews', 'rating')
             ->where('status', 'active')
             ->having('distance_km', '<=', $radius)
             ->orderBy('distance_km')
@@ -45,6 +50,13 @@ class NearbyGymController extends Controller
                 'area'         => $gym->area,
                 'distance_km'  => (float) $gym->distance_km,
                 'monthly_rate' => (int) $gym->monthly_rate,
+
+                // Null and 0 when nobody has reviewed yet — never a made-up
+                // score on a search card.
+                'average_rating' => $gym->reviews_avg_rating != null
+                    ? round((float) $gym->reviews_avg_rating, 1)
+                    : null,
+                'reviews_count'  => (int) $gym->reviews_count,
 
                 // Search cards show the cover photo, so send the whole list
                 // here too — it is one eager-loaded query for all gyms.

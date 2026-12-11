@@ -15,6 +15,7 @@ use App\Http\Controllers\Api\Owner\DashboardController;
 use App\Http\Controllers\Api\Owner\QrCodeController;
 use App\Http\Controllers\Api\CheckInController;
 use App\Http\Controllers\Api\BookingController;
+use App\Http\Controllers\Api\FeaturedGymController;
 use App\Http\Controllers\Api\PayoutController;
 use App\Http\Controllers\Api\RazorpayWebhookController;
 use App\Http\Controllers\Api\ReviewController;
@@ -47,6 +48,17 @@ Route::prefix('auth')->group(function () {
 */
 Route::get('/gyms/nearby', [NearbyGymController::class, 'index']);
 Route::get('/gyms/{id}/plans', [GymController::class, 'plans']);
+
+// Public: the homepage calls this before anyone signs in. Registered above
+// /gyms/{id} so that a wildcard route can never read "featured" as a gym id.
+Route::get('/gyms/featured', [FeaturedGymController::class, 'index']);
+
+// Public: anyone browsing a gym page reads its reviews without logging in.
+// ReviewController::publicIndex hand-builds the payload so no reviewer phone
+// number or email address can leak out, the same way GymController::show
+// withholds qr_token and upi_id.
+Route::get('/gyms/{gymId}/reviews', [ReviewController::class, 'publicIndex'])
+    ->whereNumber('gymId');
 
 // Public so a traveller can read a gym's page before signing up.
 // whereNumber matters: without it this would also match "/gyms/check-in",
@@ -146,8 +158,14 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post( '/verify-payment', [BookingController::class, 'verifyPayment']);
     });
 
-    // A traveller posts a review. Allowed only if they have a paid booking at
-    // that gym — the controller checks that.
+    // Any logged-in user reviews any gym, once per gym — no booking needed.
+    // Both of these must stay inside this group: public, they would let anyone
+    // write a review as nobody and rewrite somebody else's review.
     Route::post('reviews', [ReviewController::class, 'store']);
+
+    // A user rewrites their own review. The controller returns 403 to anyone
+    // else.
+    Route::put('reviews/{reviewId}', [ReviewController::class, 'update'])
+        ->whereNumber('reviewId');
 
 });

@@ -361,3 +361,307 @@ needs a new question on the review form and a new column.
   `app/Http/Controllers/Api/PayoutController.php` and `routes/payouts.php` as untracked files). My
   only edit to a shared file is the one added `reviews()` method in `app/Models/Gym.php`. If both of
   us added a relation there, double-check that file before committing.
+
+## 2026-12-11 — open reviews
+
+Reviews are now open the way Google reviews are: any logged-in user can review any gym, once per
+gym, booking or no booking, and anybody at all can read a gym's reviews without logging in. This
+section covers that second round of work. Everything above it still describes the owner dashboard
+side, which is unchanged except where noted.
+
+### Files changed
+
+Backend, all under `C:\xampp\htdocs\Gym\gym-website`:
+
+- `database/migrations/2026_12_11_000000_make_reviews_one_per_user_per_gym.php` — **new.** Deletes
+  duplicate reviews, retires the old unique index on `booking_id`, and adds `UNIQUE (gym_id, user_id)`.
+  **Not run.** See the migration section below, it deletes rows.
+- `app/Http/Controllers/Api/ReviewController.php` — `store()` rewritten (no booking requirement),
+  `update()` added, `publicIndex()` added, and four private helpers added: `ratingSummary()`,
+  `myReviewFor()`, `findBookingIdFor()` and `formatPublic()`. The owner's `summary()` now calls the
+  shared `ratingSummary()` helper instead of holding its own copy of that arithmetic; its response is
+  byte-for-byte what it was before. `index()` and `reply()` are untouched.
+- `app/Http/Controllers/GymController.php` — `show()` gained `withCount('reviews')` and
+  `withAvg('reviews', 'rating')`, and two new fields in the payload: `average_rating` and
+  `reviews_count`. Nothing was removed.
+- `app/Http/Controllers/Api/NearbyGymController.php` — same two query methods and the same two new
+  fields on every gym in the list.
+- `routes/reviews_v2.php` — **new, temporary.** Three route definitions with a header comment saying
+  exactly which ones are public and which must sit inside the `auth:sanctum` group. `routes/api.php`
+  was not touched, as instructed.
+
+Frontend, all under `C:\frontend`:
+
+- `components/GymReviews.tsx` — **new.** The whole reviews pane: the average and star bars, the
+  list, the write/edit form, and the logged-out prompt. It fetches its own data and keeps it in
+  local component state. No redux slice was added and the store root was not touched.
+- `components/GymDetails.tsx` — the "reviews" tab is back. Four small edits: the `GymReviews`
+  import, `"reviews"` added to `TabType`, a third tab button, and the pane itself replacing the
+  comment block that explained why the tab had been removed. Separately, a rating pill now sits
+  beside the gym address; clicking it opens the reviews tab.
+- `utils/Interface/Interface.ts` — two optional fields added to the `Gym` type,
+  `average_rating?: number | null` and `reviews_count?: number`, with a comment saying why they are
+  optional (a gym object that redux-persist stored before these fields existed rehydrates without
+  them, so the page checks before using them).
+
+### Where the routes go in `routes/api.php`
+
+`routes/reviews_v2.php` holds the three definitions and repeats this in its own header comment,
+because getting it wrong is a security hole rather than a cosmetic slip.
+
+In the **public** section, next to the existing `Route::get('/gyms/{id}', ...)` line and **outside**
+`Route::middleware('auth:sanctum')->group(...)`:
+
+```php
+Route::get('/gyms/{gymId}/reviews', [ReviewController::class, 'publicIndex'])
+    ->whereNumber('gymId');
+```
+
+**Inside** the `auth:sanctum` group, where `Route::post('reviews', ...)` already sits:
+
+```php
+Route::post('reviews', [ReviewController::class, 'store']);
+
+Route::put('reviews/{reviewId}', [ReviewController::class, 'update'])
+    ->whereNumber('reviewId');
+```
+
+The `POST` line is the one already in `api.php`. It does not change — it is listed only so nobody
+ends up with the route declared twice. The `PUT` is new. If either of those two ever lands outside
+the auth group, anyone on the internet could write reviews as nobody and rewrite anybody else's
+review, so that placement is the whole access-control story for this feature.
+
+`App\Http\Controllers\Api\ReviewController` is already imported at the top of `api.php`, so no new
+`use` statement is needed.
+
+### API contract
+
+The envelope is the project's usual one:
+`{ "success": bool, "code": "...", "message": "...", "data": {...} | null }`. Validation failures
+come back as 422 `validation_error` from `app/Exceptions/Handler.php`, which is project-wide
+behaviour.
+
+#### GET `/api/gyms/{gymId}/reviews` — public, no auth
+
+The hot endpoint: this is what every visitor on a gym page hits. A token is optional; when one is
+sent, the response carries an extra `my_review` block.
+
+Query string: `page` (optional, default 1). Fifteen per page, newest first.
+
+200, code `gym_reviews_fetched`:
+
+```json
+{
+  "success": true,
+  "code": "gym_reviews_fetched",
+  "message": "Reviews fetched.",
+  "data": {
+    "reviews": [
+      {
+        "id": 12,
+        "rating": 5,
+        "comment": "Great gym, smooth check-in.",
+        "owner_reply": "Thanks! See you next time.",
+        "created_at": "2026-12-08T09:05:00+00:00",
+        "reviewer_name": "Arjun Sharma",
+        "reviewer_avatar_url": "https://api.example.com/storage/avatars/abc.jpg"
+      }
+    ],
+    "pagination": { "current_page": 1, "last_page": 2, "per_page": 15, "total": 18 },
+    "summary": {
+      "average_rating": 4.3,
+      "total_reviews": 18,
+      "counts": { "1": 0, "2": 1, "3": 2, "4": 6, "5": 9 }
+    },
+    "my_review": null
+  }
+}
+```
+
+Those seven fields are the entire per-review payload, and that is deliberate. A reviewer's phone
+number and email address sit on the same `users` row as their name, and this endpoint needs no
+token, so the response is hand-built in a dedicated `formatPublic()` method and nothing else leaves
+the server: no email, no phone, no user id, no booking reference, no home city. This is the same
+discipline `GET /gyms/{id}` already follows when it withholds `qr_token` and `upi_id`. The owner's
+own dashboard endpoint still sends the reviewer's city and booking reference, but that one is behind
+`auth:sanctum` and scoped to the owner's own gym.
+
+`average_rating` is `null`, never `0`, when a gym has no reviews. `my_review` is `null` for a
+visitor who is logged out or who has not reviewed this gym, and otherwise the caller's own review in
+the same shape as a list entry — it is there so the edit form can prefill without the page having to
+page through the list hunting for it.
+
+A gym id that does not exist, or a gym whose status is not `active`, gets 400 `gym_not_found`.
+
+#### POST `/api/reviews` — auth required
+
+Body: `{ "gym_id": 7, "rating": 5, "comment": "Great gym.", "booking_id": 41 }`. `gym_id` required
+and must exist, `rating` required 1 to 5, `comment` optional up to 1000 characters, `booking_id`
+optional.
+
+**The paid-booking requirement is gone.** Any authenticated user may review any gym. The old 403
+`no_paid_booking` response no longer exists anywhere in the codebase.
+
+`booking_id` no longer gates anything; it is only recorded as context for the owner. When the caller
+sends one, it is used only if that booking belongs to this user and this gym; otherwise it is
+ignored. When the caller sends none, the controller attaches their most recent *paid* booking at
+that gym if they have one, and `null` if they do not.
+
+201, code `review_created`, with the created review under `data.review` in the owner-side shape
+(which includes `reviewer_city` and `booking_ref` — this response goes to the author of the review,
+about themselves, so there is nothing to withhold).
+
+Failures: 422 `validation_error`; 409 `already_reviewed` when this user already has a review for
+this gym, with the message "You have already reviewed this gym. Edit that review instead."
+
+#### PUT `/api/reviews/{reviewId}` — auth required
+
+Body: `{ "rating": 4, "comment": "Updated thoughts." }`. `rating` required 1 to 5, `comment`
+optional up to 1000 characters. This is a full replace of those two fields: sending no `comment`
+clears the comment.
+
+The owner's reply and `replied_at` are deliberately left alone. Editing your review does not wipe
+the gym's answer to it.
+
+200, code `review_updated`, with the updated review under `data.review`.
+
+Failures: 422 `validation_error`; 400 `review_not_found`; 403 `not_your_review` when the review
+belongs to somebody else. The ownership check runs before any write, and both ids are cast to `int`
+first, because the database driver can hand `user_id` back as a string and a strict comparison of
+`"2"` against `2` would lock a user out of their own review.
+
+There is no delete endpoint. That was out of scope.
+
+#### The two gym payloads
+
+`GET /api/gyms/{id}` (public) and `GET /api/gyms/nearby` both gained the same two fields:
+
+- `average_rating` — the mean rating rounded to one decimal, e.g. `4.3`, and `null` when the gym has
+  no reviews.
+- `reviews_count` — an integer, `0` when the gym has no reviews.
+
+Both come from `withCount('reviews')` and `withAvg('reviews', 'rating')`, which add two subqueries
+to the query that was already running. No extra round trip, no N+1, and both subqueries filter on
+`gym_id`, which is the leading column of the reviews table's `(gym_id, created_at)` index. Nothing
+was removed from either payload.
+
+### What the migration deletes — read this before running it
+
+`database/migrations/2026_12_11_000000_make_reviews_one_per_user_per_gym.php` **deletes rows. It is
+destructive and it cannot be undone.** Its `down()` restores the indexes but cannot bring deleted
+reviews back.
+
+It does three things in this order, and the order matters:
+
+1. **Dedupe.** It finds every `(gym_id, user_id)` pair that has more than one review, keeps the
+   newest one by `created_at` (highest `id` breaking a tie), and deletes every other review by that
+   user for that gym — rating, comment, and any owner reply sitting on it. Pairs with a single
+   review are never touched, so on a database where every user already has at most one review per
+   gym it deletes nothing. It prints one line per pair it touches, naming the review kept and how
+   many were deleted, so whoever runs it has a record.
+2. **Retires the old `UNIQUE` index on `booking_id`.** It first adds a plain index on `booking_id`
+   and only then drops the unique one. MySQL refuses to drop an index a foreign key depends on, and
+   `booking_id` has a foreign key to `bookings`; leaving a plain index behind keeps that constraint
+   satisfied, so the foreign key itself never has to be dropped and recreated. The old unique index
+   has to go because a review no longer needs a booking at all — most rows will hold `NULL` there —
+   and one user may book the same gym several times.
+3. **Adds `UNIQUE (gym_id, user_id)`**, so the one-review-per-user-per-gym rule is enforced by the
+   database and not only by the controller.
+
+On the **current local data** this deletes exactly **4 rows**, taking the table from 18 to 14:
+gym 1 / user 2 drops from 2 reviews to 1, and gym 4 / user 2 drops from 4 to 1. Those numbers are
+not written into the migration — it computes the duplicates itself, so it behaves correctly on the
+server (where the table is empty today) and in any other environment.
+
+The dedupe runs as plain query-builder code rather than one clever SQL statement, so it reads in one
+pass and works identically on MySQL and SQLite.
+
+### What I verified, and how
+
+- `php -l` passes on every PHP file I touched: the new migration, `ReviewController.php`,
+  `GymController.php`, `NearbyGymController.php` and `routes/reviews_v2.php`.
+- `npx next build` in `C:\frontend` passes — compiled successfully, the TypeScript step ran clean,
+  and all 18 routes still build. It took two attempts because another agent held the `.next` build
+  lock; I waited for the lock rather than deleting it.
+- I confirmed that `GymController@show` already uses `auth('sanctum')->user()` on a route with no
+  auth middleware, which is the same optional-auth trick `myReviewFor()` relies on for `my_review`.
+- I re-read my own `publicIndex()` and `formatPublic()` specifically to check that no field reaching
+  the public response can carry a phone number or an email address. `formatPublic()` names its seven
+  fields explicitly and never touches `$reviewer->phone` or `$reviewer->email`.
+- I checked that every CSS class `GymReviews.tsx` uses already exists in `C:\frontend\app\globals.css`
+  (`rating-hero`, `rating-bar__*`, `review-card*`, `review-reply*`, `callout`, `empty`,
+  `field__input`, `t-label`, the `mt-*`/`mb-*` helpers) and that `--border-2` and `--yellow` are
+  defined. The login link in the reviews pane uses `--brand-link`, not flat brand chartreuse, since
+  it sits on a near-white panel.
+- I grepped the frontend for anything still expecting the old `no_paid_booking` response. Nothing
+  references it.
+
+### What I could NOT verify
+
+- **The migration has not been run, and no database was written to in any way.** No `php artisan`
+  command was run at all. So the `UNIQUE (gym_id, user_id)` index does not exist yet anywhere, the
+  dedupe has never executed, and the 4-row figure above is the coordinator's count from the local
+  data rather than something I measured myself.
+- Because that index does not exist, the 409 `already_reviewed` path is the only thing standing
+  between a double review and a database error today. Until the migration runs, two requests racing
+  each other could both pass the check and both insert.
+- **No endpoint was called.** Not the public list, not the store, not the update. The response shapes
+  above are read off the code, not off a live response.
+- The `withCount`/`withAvg` additions to the nearby query were not run either. That query already
+  used `selectRaw("*, ... AS distance_km")` with a `HAVING` on the alias; the two subqueries are
+  appended to that same select list, which is ordinary Laravel behaviour, but I have not seen the
+  generated SQL execute or its `EXPLAIN` output.
+- `routes/reviews_v2.php` has never been loaded by Laravel, since wiring it into `api.php` is
+  somebody else's step and `php artisan route:list` cannot run here.
+- The reviews pane has never been seen rendering real reviews in a browser. The build type-checks it;
+  nothing has exercised it against the live API.
+
+### Assumptions
+
+- A review of a gym whose `status` is not `active` is not readable: `publicIndex()` filters on
+  `status = 'active'`, matching `GymController@show` and `plans()`.
+- Editing is a full replace of `rating` and `comment`, not a patch. Sending a `PUT` with no
+  `comment` clears the comment.
+- An owner can review their own gym. Nothing in the brief forbade it, and the booking gate that
+  used to make it impossible is gone. If that is unwanted it is a three-line guard in `store()`.
+- Fifteen reviews per page on the public endpoint, the same as the owner dashboard.
+- The star rating in the write form defaults to 5 for a new review, and to the user's existing
+  rating when editing.
+- The rating pill next to the gym name reads `average_rating` straight off the gym payload and
+  renders nothing at all unless that value is a number, which covers both a gym with no reviews and
+  a gym object rehydrated from redux-persist before these fields existed.
+- The reviews pane fetches only when the visitor opens the Reviews tab, so the gym page's first paint
+  costs no extra request.
+
+### Open risks
+
+- **The migration is destructive and unrun.** It deletes reviews. On local data that is 4 rows.
+  Nobody should run it on production without knowing that, and `down()` will not bring them back. A
+  backup first is the obvious precaution.
+- **Deployment order matters, and the window between steps is ugly.** The frontend now calls
+  `GET /gyms/{id}/reviews` and `PUT /reviews/{id}`, neither of which exists until ALPHA wires
+  `routes/reviews_v2.php` into `api.php`. Until then the Reviews tab shows its error state with a
+  "Try again" button. It never shows invented reviews, but it does look broken, so wire the routes
+  and deploy the backend before or with the frontend.
+- **Reviews are now completely open, which is a spam surface.** There is no rate limit on
+  `POST /api/reviews` beyond "one per user per gym", and signing up needs only a phone number and an
+  OTP — and per the known-issues notes that OTP path has a bypass. Somebody who can mint accounts can
+  mint one review per account per gym. A throttle middleware on that route is the cheap mitigation;
+  I did not add one because it was not asked for and middleware changes touch shared files.
+- **No moderation, and the public endpoint publishes whatever was typed.** A review's comment goes
+  straight out to every visitor with no profanity filter, no reporting, and no way for an owner or an
+  admin to take one down. The owner can only reply. React escapes the text when rendering, so this is
+  a content problem rather than an injection one.
+- **Reviewer names are public.** They always were on the owner dashboard, but this endpoint puts a
+  user's display name in front of the whole internet next to a gym and a date. That is how Google
+  reviews work, so it is presumably intended, but it is worth a conscious decision rather than a
+  side effect. Nothing else about the user is exposed.
+- **`average_rating` can disagree with the reviews list for a moment.** The gym payload computes it
+  with `withAvg` at the time the gym page loads, while the reviews pane recomputes its own summary
+  when the tab opens. Post a review and the pill beside the gym name keeps the old figure until the
+  page is reloaded. Harmless, but it looks like a bug if you are staring at it.
+- **The race before the index exists**, described above: until the migration runs, two simultaneous
+  posts from the same user for the same gym can both succeed.
+- **`utils/Interface/Interface.ts` is a shared file.** My change there is two optional fields added
+  to the `Gym` type. If another agent edited the same type in this window, check that file before
+  committing.
