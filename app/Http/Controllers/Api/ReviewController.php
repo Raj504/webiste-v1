@@ -143,11 +143,15 @@ class ReviewController extends Controller
             return ApiResponse::badRequest('gym_not_found', 'Gym not found.');
         }
 
-        // with('user') loads every reviewer in one extra query instead of one
-        // query per row (no N+1). The sort matches the (gym_id, created_at)
-        // index, and the id is a tiebreaker so paging never repeats a review.
+        // with() loads every reviewer in one extra query instead of one query
+        // per row (no N+1). The sort matches the (gym_id, created_at) index,
+        // and the id is a tiebreaker so paging never repeats a review.
+        //
+        // Only id, name and avatar are selected. The reviewer's phone number
+        // and email address live on the same users row, and this endpoint is
+        // open to the whole internet, so they are never even read.
         $page = $gym->reviews()
-            ->with('user')
+            ->with('user:id,name,avatar')
             ->orderByDesc('created_at')
             ->orderByDesc('id')
             ->paginate(self::PER_PAGE);
@@ -317,9 +321,10 @@ class ReviewController extends Controller
             return null;
         }
 
+        // Same three columns as the public list — no phone, no email.
         $review = Review::where('gym_id', $gymId)
             ->where('user_id', $viewer->id)
-            ->with('user')
+            ->with('user:id,name,avatar')
             ->first();
 
         if (!$review) {
@@ -334,19 +339,23 @@ class ReviewController extends Controller
      *
      * A booking is not required any more and does not gate anything. We still
      * record one when it exists, because it tells the owner this reviewer
-     * really did come in. A booking_id the caller sends is only trusted when
-     * that booking is theirs and at this gym.
+     * really did come in.
+     *
+     * It must be a PAID booking of this user at this gym, and nothing else.
+     * The owner's dashboard prints "Verified booking" from this field, and the
+     * caller picks booking_id themselves, so letting a pending or cancelled
+     * booking through would stamp "verified" on a visit that never happened.
      */
     private function findBookingIdFor(int $gymId, Request $request): ?int
     {
         $bookingQuery = Booking::where('user_id', $request->user()->id)
-            ->where('gym_id', $gymId);
+            ->where('gym_id', $gymId)
+            ->where('status', 'paid');
 
+        // A booking the caller named is still only used when it is one of
+        // their own paid bookings at this gym.
         if ($request->filled('booking_id')) {
             $bookingQuery->where('id', (int) $request->input('booking_id'));
-        } else {
-            // No booking named, so pick their most recent paid visit.
-            $bookingQuery->where('status', 'paid');
         }
 
         $booking = $bookingQuery->orderByDesc('id')->first();
