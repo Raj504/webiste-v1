@@ -225,6 +225,30 @@ Same as before — `amenities` has `name`, `icon`, `is_default` (12 seeded defau
 | razorpay_payout_id | string | nullable — for future automation |
 | created_at, updated_at | timestamps | |
 
+### `reviews`
+
+| column | notes |
+|---|---|
+| `gym_id` | FK, the gym being reviewed |
+| `user_id` | FK, who wrote it |
+| `booking_id` | FK, nullable. Set when the reviewer had a booking, but **not** required — reviews are open |
+| `rating` | 1-5 |
+| `comment` | nullable text |
+| `owner_reply` / `replied_at` | the gym owner's reply, nullable |
+
+Indexes: `(gym_id, created_at)` for the listing queries, and **`UNIQUE (gym_id, user_id)`** — one
+review per person per gym, the Google rule. `ReviewController@store` also checks for an existing
+review and returns 409, but the index is what actually prevents a race between two concurrent
+posts.
+
+Migration `2026_12_11_000000_make_reviews_one_per_user_per_gym` introduced that constraint. It is
+**destructive**: before adding the index it deletes duplicate reviews, keeping the newest per
+(`gym_id`, `user_id`) pair, and `down()` cannot restore them. It also drops the old
+`UNIQUE (booking_id)`, adding a plain index on `booking_id` first because that unique index is the
+only one backing the foreign key. Note that `.github/workflows/deploy.yml` runs
+`php artisan migrate --force` on every push to `main`, so this migration runs itself on deploy.
+Back the table up before deploying it to an environment that holds real reviews.
+
 ### `gym_members` — owner CRM (new)
 | Column | Type | Notes |
 |--------|------|-------|
@@ -280,6 +304,16 @@ GET  /gyms/{id}                      gym detail — public so travellers can rea
                                      that gym's own owner, because the owner Settings
                                      screen reads them from here.
 
+GET  /gyms/featured                  homepage cards. Active gyms with their cheapest
+                                     enabled plan, today's opening hours, up to three
+                                     amenities, average_rating and reviews_count. A gym
+                                     with no enabled plan returns price: null rather than
+                                     a made-up day rate.
+GET  /gyms/{id}/reviews              public review list, paginated, plus a star summary
+                                     and my_review when the caller is signed in. Built
+                                     field by field: only the reviewer's display name and
+                                     avatar go out, never their phone or email.
+
 POST /webhooks/razorpay              Razorpay server-to-server event (payment.captured) — see Payment Flow
 ```
 
@@ -296,6 +330,12 @@ GET  /bookings                       list my bookings
 GET  /bookings/{id}                  booking detail + QR code
 POST /bookings/create-order          step 1: create Razorpay order
 POST /bookings/verify-payment        step 2: verify signature → activate booking
+
+POST /reviews                        leave a review on any gym. No booking required —
+                                     reviews are open, like Google. One review per user
+                                     per gym, enforced by a unique index; a second
+                                     attempt returns 409.
+PUT  /reviews/{reviewId}             edit your own review. 403 for anyone else.
 ```
 
 ### Protected — owner-scoped (`auth:sanctum`, gym resolved from the token)
@@ -322,6 +362,13 @@ POST   /owner/gym/members                     add member, or renew if phone alre
 PUT    /owner/gym/members/{memberId}          edit and/or renew
 DELETE /owner/gym/members/{memberId}          remove
 POST   /owner/gym/members/{memberId}/send-reminder   owner-triggered email reminder (needs member.email)
+
+GET    /owner/gym/reviews                     this gym's reviews, newest first, paginated
+GET    /owner/gym/reviews/summary             average rating, total, and a count per star
+POST   /owner/gym/reviews/{reviewId}/reply    owner replies to one review (403 on another gym's)
+
+GET    /owner/gym/payouts                     settlement history, paginated
+GET    /owner/gym/payouts/summary             lifetime earnings, pending amount, commission, UPI id
 ```
 
 ### Internal admin (web routes, HTTP Basic Auth via `admin.auth` — not Sanctum)
