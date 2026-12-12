@@ -22,6 +22,10 @@ return [
     'allowed_origins' => [
         'http://localhost:3000',
         'https://gympass-nextjs.vercel.app',
+        // Live site. Both spellings are needed because gymxpass.in redirects
+        // to www.gymxpass.in, and the browser sends whichever one it is on.
+        'https://gymxpass.in',
+        'https://www.gymxpass.in',
     ],
 
     'allowed_origins_patterns' => [],
