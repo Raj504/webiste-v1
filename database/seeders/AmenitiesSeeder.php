@@ -9,35 +9,37 @@ class AmenitiesSeeder extends Seeder
 {
     public function run(): void
     {
+        // Amenities used to carry an emoji icon. Nothing displays that icon any
+        // more, so only the name is seeded and the column takes its own default.
         $defaults = [
-            ['icon' => '🧊', 'name' => 'AC'],
-            ['icon' => '🔒', 'name' => 'Lockers'],
-            ['icon' => '🚿', 'name' => 'Shower'],
+            'AC',
+            'Lockers',
+            'Shower',
         ];
 
         $others = [
-            ['icon' => '🅿️', 'name' => 'Parking'],
-            ['icon' => '👨‍💼', 'name' => 'Trainer'],
-            ['icon' => '💪', 'name' => 'Free Weights'],
-            ['icon' => '🏊', 'name' => 'Pool'],
-            ['icon' => '🧘', 'name' => 'Yoga Room'],
-            ['icon' => '🥤', 'name' => 'Protein Bar'],
-            ['icon' => '📺', 'name' => 'TV / Music'],
-            ['icon' => '🌐', 'name' => 'WiFi'],
-            ['icon' => '🧺', 'name' => 'Towel Service'],
+            'Parking',
+            'Trainer',
+            'Free Weights',
+            'Pool',
+            'Yoga Room',
+            'Protein Bar',
+            'TV / Music',
+            'WiFi',
+            'Towel Service',
         ];
 
-        foreach ($defaults as $amenity) {
+        foreach ($defaults as $name) {
             Amenity::firstOrCreate(
-                ['name' => $amenity['name']],
-                ['icon' => $amenity['icon'], 'is_default' => true]
+                ['name' => $name],
+                ['is_default' => true]
             );
         }
 
-        foreach ($others as $amenity) {
+        foreach ($others as $name) {
             Amenity::firstOrCreate(
-                ['name' => $amenity['name']],
-                ['icon' => $amenity['icon'], 'is_default' => false]
+                ['name' => $name],
+                ['is_default' => false]
             );
         }
     }

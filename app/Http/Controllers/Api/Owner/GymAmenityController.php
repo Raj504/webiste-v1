@@ -90,7 +90,10 @@ class GymAmenityController extends Controller
         // Create in global amenities table
         $amenity = Amenity::create([
             'name'       => $request->name,
-            'icon'       => $request->icon ?? '🏋️',
+            // The column is NOT NULL, and leaving the key out would let the
+            // table's own default put an emoji back, so store an empty string
+            // when no icon is sent.
+            'icon'       => $request->icon ?? '',
             'is_default' => false,
         ]);
 

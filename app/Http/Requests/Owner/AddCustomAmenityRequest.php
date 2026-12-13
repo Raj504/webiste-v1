@@ -26,7 +26,7 @@ class AddCustomAmenityRequest extends FormRequest
             'name.required' => 'Amenity name is required.',
             'name.max'      => 'Amenity name cannot exceed 50 characters.',
             'name.unique'   => 'This amenity already exists in the list.',
-            'icon.max'      => 'Icon must be a single emoji.',
+            'icon.max'      => 'Icon cannot exceed 10 characters.',
         ];
     }
 }
