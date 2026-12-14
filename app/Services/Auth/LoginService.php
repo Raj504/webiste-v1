@@ -20,6 +20,19 @@ class LoginService
     }
 
     /**
+     * Find an existing user by email + role. This is how gym owners log in.
+     *
+     * Returns null if the user does not exist — caller decides
+     * whether to suggest signup or return a 404.
+     */
+    public function findUserByEmail(string $email, string $role): ?User
+    {
+        return User::where('email', $email)
+            ->where('role', $role)
+            ->first();
+    }
+
+    /**
      * Issue a fresh Sanctum token for a returning user.
      *
      * We revoke all previous tokens for the same device ability

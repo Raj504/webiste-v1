@@ -24,7 +24,7 @@ GymPass.in is a gym day-pass marketplace for travelers in India. Travelers can b
 | Database | MySQL, hosted on Webeyesoft |
 | Frontend | Next.js/React (real app, FE team) + Blade templates (UI reference / some pages fully wired — see [Frontend](#frontend)) |
 | Payments | Razorpay — checkout + webhook safety net |
-| OTP | MSG91 (dev bypass: OTP `0000` always works in non-production) |
+| OTP | Travelers: MSG91 — **not bought yet**, so the code only goes to the log. Owners: email OTP over SMTP, which is live. Dev bypass: OTP `0000` always works in non-production, on both channels. |
 | Hosting | Webeyesoft (`gym.theswarmneeds.in`) — moved off Hostinger |
 | Deploy | GitHub Actions → SSH → `git pull` + `composer install` (no rsync) |
 | Domain | gym.theswarmneeds.in |
@@ -93,9 +93,9 @@ gym-website/                  ← Laravel project root
 |--------|------|-------|
 | id | bigint | PK |
 | role | enum | `traveler`, `owner` |
-| phone | string | unique |
+| phone | string | nullable, unique. Travelers always have one (it is their login). Owners may leave it blank — it is only a contact number. |
 | name | string | |
-| email | string | nullable |
+| email | string | nullable, unique per role (`users_email_role_unique` on `(email, role)`). This is how owners log in. |
 | home_city | string | nullable |
 | created_at, updated_at, deleted_at | timestamps | soft deletes |
 
@@ -183,7 +183,8 @@ Same as before — `amenities` has `name`, `icon`, `is_default` (12 seeded defau
 | Column | Type | Notes |
 |--------|------|-------|
 | id | bigint | PK |
-| phone | string | |
+| phone | string | nullable, indexed. Set on traveler OTPs. |
+| email | string | nullable, indexed. Set on owner OTPs. |
 | code | string | |
 | role | string | `traveler` or `owner` |
 | expires_at | datetime | 15 min TTL |
@@ -285,12 +286,17 @@ Base URL: `https://gym.theswarmneeds.in/api`
 GET  /health                         quick ping
 GET  /health/full                    DB status + stats + all routes
 
-POST /auth/send-otp                  send OTP to phone
+POST /auth/send-otp                  send OTP to phone (travelers)
 POST /auth/verify-otp                verify OTP → returns temp_token
 POST /auth/register/traveler         register traveler using temp_token
-POST /auth/register/owner            register owner + gym + default plans
-POST /auth/login/send-otp            send OTP for login
+POST /auth/login/send-otp            send OTP for login (travelers)
 POST /auth/login                     verify OTP → returns access_token
+
+POST /auth/owner/send-otp            send OTP to email (owners) — throttle:5,1
+POST /auth/owner/verify-otp          verify emailed OTP → returns temp_token
+POST /auth/register/owner            register owner + gym + default plans
+POST /auth/owner/login/send-otp      send login OTP to email — throttle:5,1
+POST /auth/owner/login               verify emailed OTP → returns access_token
 
 GET  /gyms/nearby                    haversine search ?lat=&lng=&radius= (radius capped at 50km)
 GET  /gyms/{id}/plans                get plans for a gym
@@ -384,17 +390,39 @@ Gated by `ADMIN_USERNAME`/`ADMIN_PASSWORD` in `.env`, not a real user role — t
 
 ## Auth Flow
 
-```
-1. POST /auth/send-otp      → OTP sent to phone (dev: always 0000)
-2. POST /auth/verify-otp    → returns temp_token (15 min, single use)
-3. POST /auth/register/*    → consumes temp_token → creates user → returns access_token
+Two flows, because the SMS provider is not bought yet. Travelers verify a phone
+number (the code only reaches the log today). Gym owners verify an **email
+address**, and that code goes out as a real email over the same SMTP as invoices.
 
-Login:
-1. POST /auth/login/send-otp → OTP sent
-2. POST /auth/login          → returns access_token
+```
+Traveler signup:
+1. POST /auth/send-otp           → OTP "sent" to phone (dev: always 0000)
+2. POST /auth/verify-otp         → returns temp_token (15 min, single use)
+3. POST /auth/register/traveler  → consumes temp_token → creates user → access_token
+
+Traveler login:
+1. POST /auth/login/send-otp     → OTP sent
+2. POST /auth/login              → returns access_token
+
+Owner signup:
+1. POST /auth/owner/send-otp     → OTP emailed
+2. POST /auth/owner/verify-otp   → returns temp_token (carries the email, not a phone)
+3. POST /auth/register/owner     → consumes temp_token → creates user + gym → access_token
+                                   phone is optional in this body
+
+Owner login:
+1. POST /auth/owner/login/send-otp → OTP emailed
+2. POST /auth/owner/login          → returns access_token
 
 All protected routes: Authorization: Bearer {access_token}
 ```
+
+The old phone routes still accept owners, so anyone who signed up before this
+change is not locked out. Retire them only once those accounts have an email.
+
+`POST /auth/profile` **refuses** to change an owner's email, because that email
+is their login and nothing re-verifies a new one. A proper "change your email"
+flow (OTP to the new address) is still to build.
 
 ---
 
@@ -507,13 +535,23 @@ No automated test suite exists (`tests/` is the default unmodified Laravel scaff
 ## Key Services
 
 ### `OtpService` (`App\Services\Auth`)
-- Rate limit: 5 OTPs/hour per phone
-- Dev bypass: OTP `0000` always passes in non-production
-- When MSG91 is ready: remove bypass block + uncomment `dispatch()` call
+- Two channels, same expiry/attempts/rate limit: `send()`/`verify()` for phone
+  (travelers), `sendToEmail()`/`verifyEmail()` for email (owners). The shared
+  work lives in the private `createCode()`/`checkCode()` helpers.
+- Rate limit: 5 OTPs/hour per phone number or email address. This is **on** —
+  it used to be commented out, which was safe only while nothing was actually
+  sent. The two `send-otp` routes also carry `throttle:5,1` per IP.
+- Email goes out via `App\Mail\OtpMail` + `resources/views/emails/otp.blade.php`,
+  sent immediately rather than queued.
+- Dev bypass: OTP `0000` always passes in non-production, on both channels
+- When MSG91 is ready: remove bypass block + fill in `dispatchSms()`
 
 ### `TempTokenService` (`App\Services\Auth`)
 - 64-char random token, Cache-stored, 15 min TTL, single-use
 - Bridge between OTP verify and register steps
+- Payload carries either `phone` (travelers, via `issue()`) or `email`
+  (owners, via `issueForEmail()`) — never both. `registerOwner` rejects a token
+  with no `email` on it.
 
 ### `RazorpayService` (`App\Services`)
 - `createOrder(amount, receipt, notes)` → Razorpay order
@@ -608,11 +646,12 @@ MAIL_FROM_ADDRESS=...
 2. **PSR-4 namespace/folder mismatch caused a real production outage once** — `BookingService`/`RazorpayService` declare `namespace App\Services` and must physically live in `app/Services/`, not `app/Services/Auth/` (where the OTP/login services correctly live). A misplacement here passed locally (stale/optimized autoloader) but broke on a fresh `composer install --no-dev` in production. Check this if you ever see "Target class does not exist" in prod but not locally.
 3. **DB host migration to Webeyesoft may not be finished in `.env` yet** — verify `DB_HOST` before assuming connectivity issues are something else. The old Hostinger DB account was found locked (repeated failed logins) — consistent with the password-exposure issue below; that DB is being retired, don't reuse its password on the new one.
 4. **DB password was exposed in chat at least once** — rotate any DB password that's ever been shared in plaintext.
-5. **OTP bypass `0000`** works in all non-production environments — must be removed before real users go live (see `OtpService`).
-6. **No `role:owner` route middleware exists** — owner-scoping is done in each controller via `$request->user()->gym`. Follow this pattern for new owner endpoints; don't invent a role middleware inconsistent with the rest of the codebase.
-7. **`.env` is not in git** — create manually on server after a fresh deploy: `cp .env.example .env && nano .env && php artisan key:generate`.
-8. **No automated tests** — `tests/` is the default unmodified Laravel scaffold. Every change needs manual verification (this matters especially for the ongoing Laravel upgrade hops).
-9. **Mail isn't configured for real delivery by default** — membership reminders will fail gracefully (caught, returns a clean error) rather than crash, but won't actually send until `MAIL_*` points at a real provider.
+5. **OTP bypass `0000`** works in all non-production environments, on the phone *and* the email channel — must be removed before real users go live (see `OtpService`).
+6. **Owner email OTP depends entirely on SMTP — there is no SMS fallback.** `.env` is set to GoDaddy (`smtpout.secureserver.net:465`) and resolves to `smtps://smtpout.secureserver.net`, which is right. But note two things: `MAIL_SCHEME` is a Laravel **11** key and `config/mail.php` never reads it, so it does nothing here; and `MAIL_ENCRYPTION` is absent, so `config/mail.php` falls back to its default `'tls'`, which `MailManager::createSmtpTransport()` then turns into `smtps` only because the port is 465. It works, but by fallback rather than by intent — set `MAIL_ENCRYPTION=tls` explicitly. `.env.example` still points at `mailhog`, so a fresh deploy that copies it will silently kill owner signup and owner login.
+7. **No `role:owner` route middleware exists** — owner-scoping is done in each controller via `$request->user()->gym`. Follow this pattern for new owner endpoints; don't invent a role middleware inconsistent with the rest of the codebase.
+8. **`.env` is not in git** — create manually on server after a fresh deploy: `cp .env.example .env && nano .env && php artisan key:generate`.
+9. **No automated tests** — `tests/` is the default unmodified Laravel scaffold. Every change needs manual verification (this matters especially for the ongoing Laravel upgrade hops).
+10. **Mail isn't configured for real delivery by default** — membership reminders will fail gracefully (caught, returns a clean error) rather than crash, but won't actually send until `MAIL_*` points at a real provider.
 
 ---
 

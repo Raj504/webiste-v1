@@ -7,6 +7,7 @@ use Illuminate\Auth\AuthenticationException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Foundation\Exceptions\Handler as ExceptionHandler;
 use Illuminate\Http\Request;
+use Illuminate\Http\Exceptions\ThrottleRequestsException;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\MethodNotAllowedHttpException;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
@@ -85,6 +86,18 @@ class Handler extends ExceptionHandler
             return ApiResponse::badRequest(
                 'method_not_allowed',
                 'HTTP method not allowed for this endpoint.',
+            );
+        }
+
+        // ── Rate limited by the throttle middleware ──────────────────────────
+        // Without this the 429 drops into the catch-all below and the client
+        // sees a 500 "something went wrong", so the frontend cannot tell
+        // "slow down" from "we are broken". This applies to the global
+        // throttle:api on the whole api group as well as the tighter
+        // throttle:5,1 on the owner send-otp routes.
+        if ($e instanceof ThrottleRequestsException) {
+            return ApiResponse::tooManyRequests(
+                'Too many requests. Please wait a moment and try again.',
             );
         }
 

@@ -44,19 +44,23 @@ class RegisterService
      *
      * Creates a user with role='owner' and a linked Gym record.
      * Returns the User, Gym, and a Sanctum access token.
+     *
+     * Owners are identified by the email address they verified by OTP. A phone
+     * number is optional — it is only a contact number for travelers.
      * ─────────────────────────────────────────
      *
      * @return array{user: User, gym: Gym, token: NewAccessToken}
-     * @throws \RuntimeException if phone is already registered
+     * @throws \RuntimeException if the email is already registered
      */
-    public function registerOwner(string $phone, array $data): array
+    public function registerOwner(string $email, array $data): array
     {
-        $this->assertPhoneNotTaken($phone, 'owner');
+        $this->assertEmailNotTaken($email, 'owner');
 
-        ['user' => $user, 'gym' => $gym] = DB::transaction(function () use ($phone, $data) {
+        ['user' => $user, 'gym' => $gym] = DB::transaction(function () use ($email, $data) {
             $user = User::create([
                 'role'  => 'owner',
-                'phone' => $phone,
+                'email' => $email,
+                'phone' => $data['phone'] ?? null,
                 'name'  => $data['owner_name'],
             ]);
 
@@ -106,6 +110,24 @@ class RegisterService
         if ($exists) {
             throw new \RuntimeException(
                 "This phone number is already registered as a {$role}."
+            );
+        }
+    }
+
+    /**
+     * Throws if a user with this email+role combo already exists.
+     * Scoped to role for the same reason as the phone check above — the
+     * users table has a unique index on (email, role), not on email alone.
+     */
+    private function assertEmailNotTaken(string $email, string $role): void
+    {
+        $exists = User::where('email', $email)
+            ->where('role', $role)
+            ->exists();
+
+        if ($exists) {
+            throw new \RuntimeException(
+                "This email address is already registered as a {$role}."
             );
         }
     }

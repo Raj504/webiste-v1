@@ -39,6 +39,19 @@ Route::prefix('auth')->group(function () {
     Route::post('login/send-otp', [LoginController::class, 'sendOtp']);
 
     Route::post('login', [LoginController::class, 'login']);
+
+    // Gym owners verify an email address instead of a phone number, because we
+    // have no SMS provider yet. The phone routes above stay for travelers, and
+    // for owners who signed up before this change.
+    //
+    // throttle:5,1 caps a single IP at 5 sends a minute. OtpService also caps
+    // each email address at 5 sends an hour — one stops an attacker hammering
+    // the endpoint, the other stops one inbox being mailbombed from many IPs.
+    Route::post('owner/send-otp',   [AuthController::class, 'sendOwnerOtp'])->middleware('throttle:5,1');
+    Route::post('owner/verify-otp', [AuthController::class, 'verifyOwnerOtp']);
+
+    Route::post('owner/login/send-otp', [LoginController::class, 'sendOwnerOtp'])->middleware('throttle:5,1');
+    Route::post('owner/login',          [LoginController::class, 'ownerLogin']);
 });
 
 /*

@@ -2,10 +2,24 @@
 
 namespace App\Services\Auth;
 
+use App\Mail\OtpMail;
 use App\Models\OtpCode;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Mail;
 
+/**
+ * Sends and checks one-time codes.
+ *
+ * There are two channels:
+ *   - phone  → travelers. The SMS provider is not bought yet, so the code is
+ *              only written to the log (see dispatchSms).
+ *   - email  → gym owners. Real email, over the same SMTP as invoices.
+ *
+ * Both channels share the same expiry, attempt limit and rate limit. The
+ * phone/email specific parts are only the column name and how the code is
+ * delivered, so the shared work lives in the private helpers at the bottom.
+ */
 class OtpService
 {
     /**
@@ -19,54 +33,103 @@ class OtpService
     private const MAX_ATTEMPTS = 5;
 
     /**
-     * How many OTP requests per phone per hour before rate-limiting.
+     * How many OTP requests per phone/email per hour before rate-limiting.
      */
     private const MAX_SENDS_PER_HOUR = 5;
 
+    // ─────────────────────────────────────────
+    // Phone channel — travelers
+    // ─────────────────────────────────────────
+
     /**
-     * ─────────────────────────────────────────
-     * Generate a new OTP and dispatch it.
+     * Generate a new OTP for a phone number and dispatch it by SMS.
      *
-     * Returns the OtpCode model on success.
      * Throws \RuntimeException on rate-limit.
-     * ─────────────────────────────────────────
      */
     public function send(string $phone, string $role): OtpCode
     {
-         //$this->enforceRateLimit($phone);
+        $otpCode = $this->createCode('phone', $phone, $role);
 
-        // Invalidate any previous unused OTPs for this phone+role
-        OtpCode::where('phone', $phone)
-            ->where('role', $role)
-            ->where('is_used', false)
-            ->update(['is_used' => true]);
-
-        $code = $this->generateCode();
-
-        $otpCode = OtpCode::create([
-            'phone'      => $phone,
-            'code'       => $code,
-            'role'       => $role,
-            'expires_at' => Carbon::now()->addSeconds(self::EXPIRY_SECONDS),
-        ]);
-
-        $this->dispatch($phone, $code);
+        $this->dispatchSms($phone, $otpCode->code);
 
         return $otpCode;
     }
 
     /**
-     * ─────────────────────────────────────────
-     * Verify an OTP submitted by the user.
+     * Verify an OTP submitted against a phone number.
      *
-     * Returns the matching OtpCode on success.
-     * Returns null on any failure.
-     * ─────────────────────────────────────────
+     * Returns the matching OtpCode on success, null on any failure.
      */
     public function verify(string $phone, string $code, string $role): ?OtpCode
     {
+        return $this->checkCode('phone', $phone, $code, $role);
+    }
+
+    // ─────────────────────────────────────────
+    // Email channel — gym owners
+    // ─────────────────────────────────────────
+
+    /**
+     * Generate a new OTP for an email address and dispatch it by email.
+     *
+     * Throws \RuntimeException on rate-limit.
+     */
+    public function sendToEmail(string $email, string $role): OtpCode
+    {
+        $otpCode = $this->createCode('email', $email, $role);
+
+        $this->dispatchEmail($email, $otpCode->code);
+
+        return $otpCode;
+    }
+
+    /**
+     * Verify an OTP submitted against an email address.
+     *
+     * Returns the matching OtpCode on success, null on any failure.
+     */
+    public function verifyEmail(string $email, string $code, string $role): ?OtpCode
+    {
+        return $this->checkCode('email', $email, $code, $role);
+    }
+
+    // ─────────────────────────────────────────
+    // Shared work
+    // ─────────────────────────────────────────
+
+    /**
+     * Rate-limit, burn any older unused codes, then store a fresh one.
+     *
+     * @param string $column 'phone' or 'email'
+     * @param string $value  the actual phone number or email address
+     */
+    private function createCode(string $column, string $value, string $role): OtpCode
+    {
+        $this->enforceRateLimit($column, $value);
+
+        // Invalidate any previous unused OTPs for this recipient + role
+        OtpCode::where($column, $value)
+            ->where('role', $role)
+            ->where('is_used', false)
+            ->update(['is_used' => true]);
+
+        return OtpCode::create([
+            $column      => $value,
+            'code'       => $this->generateCode(),
+            'role'       => $role,
+            'expires_at' => Carbon::now()->addSeconds(self::EXPIRY_SECONDS),
+        ]);
+    }
+
+    /**
+     * Find the newest live code for this recipient and compare it.
+     *
+     * @param string $column 'phone' or 'email'
+     */
+    private function checkCode(string $column, string $value, string $code, string $role): ?OtpCode
+    {
         /** @var OtpCode|null $record */
-        $record = OtpCode::where('phone', $phone)
+        $record = OtpCode::where($column, $value)
             ->where('role', $role)
             ->where('is_used', false)
             ->where('expires_at', '>', Carbon::now())
@@ -95,10 +158,6 @@ class OtpService
 
         return $record;
     }
-
-    // ─────────────────────────────────────────
-    // Private helpers
-    // ─────────────────────────────────────────
 
     /**
      * Generate the OTP code string.
@@ -142,18 +201,34 @@ class OtpService
      *   Example MSG91 call:
      *     $this->msg91->sendOtp($phone, $code);
      */
-    private function dispatch(string $phone, string $code): void
+    private function dispatchSms(string $phone, string $code): void
     {
         // when MSG91 is available: replace with real SMS dispatch
         Log::channel('single')->info("[OTP] Dev mode — OTP for {$phone}: {$code}");
     }
 
     /**
-     * Throw if this phone has exceeded the send limit in the last hour.
+     * Dispatch the OTP via email.
+     *
+     * Sent immediately rather than queued, so the owner is not waiting on a
+     * queue worker while the OTP screen is open.
      */
-    private function enforceRateLimit(string $phone): void
+    private function dispatchEmail(string $email, string $code): void
     {
-        $recent = OtpCode::where('phone', $phone)
+        Mail::to($email)->send(new OtpMail($code, (int) (self::EXPIRY_SECONDS / 60)));
+    }
+
+    /**
+     * Throw if this recipient has exceeded the send limit in the last hour.
+     *
+     * This matters most on the email channel: /owner/send-otp needs no login,
+     * so without this anyone could point it at a stranger's inbox on repeat.
+     *
+     * @param string $column 'phone' or 'email'
+     */
+    private function enforceRateLimit(string $column, string $value): void
+    {
+        $recent = OtpCode::where($column, $value)
             ->where('created_at', '>', Carbon::now()->subHour())
             ->count();
 

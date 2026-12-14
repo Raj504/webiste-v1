@@ -16,6 +16,9 @@ class RegisterOwnerRequest extends FormRequest
         return [
             'temp_token'   => ['required', 'string', 'size:64'],
             'owner_name'   => ['required', 'string', 'min:2', 'max:100'],
+            // Optional. The email address is the verified identity and comes in
+            // on the temp token, not in the body. Phone is only a contact number.
+            'phone'        => ['nullable', 'digits:10'],
             'gym_name'     => ['required', 'string', 'min:2', 'max:150'],
             'city'         => ['nullable', 'string', 'max:100'],
             'area'         => ['nullable', 'string', 'max:150'],
@@ -35,6 +38,7 @@ class RegisterOwnerRequest extends FormRequest
             'temp_token.required'   => 'Verification token is missing. Please restart the signup flow.',
             'temp_token.size'       => 'Verification token is invalid.',
             'owner_name.required'   => 'Owner name is required.',
+            'phone.digits'          => 'Mobile number must be exactly 10 digits.',
             'gym_name.required'     => 'Gym name is required.',
             'city.required'         => 'City is required.',
             'area.required'         => 'Area or locality is required.',

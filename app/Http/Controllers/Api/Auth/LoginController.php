@@ -5,7 +5,9 @@ namespace App\Http\Controllers\Api\Auth;
 use App\Helpers\ApiResponse;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Auth\LoginRequest;
+use App\Http\Requests\Auth\OwnerLoginRequest;
 use App\Http\Requests\Auth\SendOtpRequest;
+use App\Http\Requests\Auth\SendOwnerOtpRequest;
 use App\Services\Auth\LoginService;
 use App\Services\Auth\OtpService;
 use Illuminate\Http\JsonResponse;
@@ -104,6 +106,7 @@ class LoginController extends Controller
             'user' => [
                 'id'    => $user->id,
                 'name'  => $user->name,
+                'email' => $user->email,
                 'phone' => $user->phone,
                 'role'  => $user->role,
             ],
@@ -111,6 +114,106 @@ class LoginController extends Controller
 
         // Include gym info for owners so the dashboard can boot without an extra call
         if ($user->isOwner() && $user->gym) {
+            $data['gym'] = [
+                'id'           => $user->gym->id,
+                'name'         => $user->gym->name,
+                'city'         => $user->gym->city,
+                'status'       => $user->gym->status,
+                'monthly_rate' => $user->gym->monthly_rate,
+                'pricing'      => $user->gym->pricing,
+            ];
+        }
+
+        return ApiResponse::ok(
+            'login_success',
+            'Welcome back!',
+            $data,
+        );
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Step 1 (owners) — Request a login OTP by email
+    //
+    // POST /api/auth/owner/login/send-otp
+    // Body: { email }
+    //
+    // Same guard as the phone version: we check the owner exists first, so an
+    // unregistered address gets a clear "not registered" error instead of an
+    // email that leads nowhere.
+    // ─────────────────────────────────────────────────────────────────────────
+    public function sendOwnerOtp(SendOwnerOtpRequest $request): JsonResponse
+    {
+        $user = $this->loginService->findUserByEmail($request->email, 'owner');
+
+        if (!$user) {
+            return ApiResponse::badRequest(
+                'user_not_found',
+                'No gym account found for this email. Please sign up first.',
+            );
+        }
+
+        try {
+            $this->otpService->sendToEmail($request->email, 'owner');
+        } catch (\RuntimeException $e) {
+            return ApiResponse::tooManyRequests($e->getMessage());
+        }
+
+        return ApiResponse::ok(
+            'otp_sent',
+            'OTP sent to your registered email address.',
+            [
+                'email'      => $request->email,
+                'expires_in' => 300,
+            ],
+        );
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Step 2 (owners) — Verify the emailed OTP + login
+    //
+    // POST /api/auth/owner/login
+    // Body: { email, otp }
+    // ─────────────────────────────────────────────────────────────────────────
+    public function ownerLogin(OwnerLoginRequest $request): JsonResponse
+    {
+        $otpRecord = $this->otpService->verifyEmail(
+            $request->email,
+            $request->otp,
+            'owner',
+        );
+
+        if (!$otpRecord) {
+            return ApiResponse::unauthorized(
+                'otp_invalid',
+                'The OTP you entered is incorrect or has expired.',
+            );
+        }
+
+        $user = $this->loginService->findUserByEmail($request->email, 'owner');
+
+        // Edge case: OTP passed but user was deleted between send and verify
+        if (!$user) {
+            return ApiResponse::badRequest(
+                'user_not_found',
+                'No gym account found for this email. Please sign up first.',
+            );
+        }
+
+        ['token' => $token] = $this->loginService->loginUser($user);
+
+        $data = [
+            'access_token' => $token->plainTextToken,
+            'token_type'   => 'Bearer',
+            'user' => [
+                'id'    => $user->id,
+                'name'  => $user->name,
+                'email' => $user->email,
+                'phone' => $user->phone,
+                'role'  => $user->role,
+            ],
+        ];
+
+        if ($user->gym) {
             $data['gym'] = [
                 'id'           => $user->gym->id,
                 'name'         => $user->gym->name,
@@ -153,6 +256,7 @@ class LoginController extends Controller
             'user' => [
                 'id'        => $user->id,
                 'name'      => $user->name,
+                'email'     => $user->email,
                 'phone'     => $user->phone,
                 'role'      => $user->role,
                 'home_city' => $user->home_city,
