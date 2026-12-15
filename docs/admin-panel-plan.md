@@ -1,6 +1,8 @@
 # gymXpass platform admin panel — implementation plan
 
-Status: **proposal, not built.** Nothing here has been implemented. It is for you to read and approve before any application code is written.
+Status: **phase 1 is built** (commit `13420d0`, 15 Dec 2026). Phase 2 is not. The sections below are kept as written so the reasoning behind the decisions stays readable; see "Phasing" for what shipped and what did not.
+
+One thing phase 1 added that was not in the plan: `resources/views/admin/partials/pager.blade.php`. Laravel 9's built-in pagination views are written for Tailwind and there is none on this side, so `->links()` with no argument had been rendering bare unstyled markup on the settlements page all along. With three paginated lists it was worth fixing once rather than living with it three times.
 
 **Revision note (15 Dec 2026).** An earlier draft of this plan proposed a third `admin` role on `users.role`, admin API endpoints behind Sanctum, and a route group inside the Next.js frontend. That is all dropped. The panel is for one person — you — and it is being built as server-rendered Blade pages on the backend host, extending the admin group that already exists in `routes/web.php`. This revision reflects that decision, and it makes the plan much smaller: **no schema change, no new auth mechanism, no API work, and the frontend repo at `C:\frontend` is not touched at all.**
 
@@ -179,9 +181,13 @@ The naming collision is worth a comment in the file: `App\Http\Controllers\GymCo
 
 ## 5. Phasing
 
-### Phase 1 — gyms, bookings, and a shared layout
+### Phase 1 — gyms, bookings, and a shared layout — **built, commit `13420d0`**
 
-Everything you asked for in the first slice. Four pages in the panel when it is done: gyms, one gym, bookings, and the settlements page that already exists.
+Everything you asked for in the first slice. Four pages in the panel: gyms, one gym, bookings, and the settlements page that already existed.
+
+Verified against a throwaway SQLite database, never against live data: all six routes register, every Blade template compiles, the pages answer 401 without credentials and 200 with them, the filters and the booking search filter for real, pausing and reactivating a gym writes the right status while an invalid one is rejected and leaves the row alone, and the three lists run a flat 3, 5 and 6 queries whatever the row count. `EXPLAIN QUERY PLAN` shows each new index being used rather than the table scanned.
+
+**Still to do by hand, outside the code:** set `SESSION_SECURE_COOKIE=true` in the production `.env`, and run the index migration on the server. Neither is something a commit can do.
 
 1. `throttle:20,1` added to the admin route group, and `SESSION_SECURE_COOKIE=true` set (section 2).
 2. `resources/views/admin/layout.blade.php` and `admin/partials/sidebar.blade.php`.

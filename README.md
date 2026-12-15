@@ -49,8 +49,10 @@ gym-website/                  ← Laravel project root
 │   │   │   │   ├── BookingController.php         ← create order, verify payment
 │   │   │   │   ├── RazorpayWebhookController.php ← backend safety net for payment activation
 │   │   │   │   └── NearbyGymController.php       ← haversine gym search
-│   │   │   ├── Admin/
-│   │   │   │   └── SettlementController.php      ← internal payout tracking (Raj only)
+│   │   │   ├── Admin/                            ← internal admin panel (Raj only)
+│   │   │   │   ├── SettlementController.php      ← payout tracking
+│   │   │   │   ├── GymController.php             ← gym listings, pause / reactivate
+│   │   │   │   └── BookingController.php         ← read-only booking oversight
 │   │   │   └── GymController.php                 ← show, update, operating hours
 │   │   ├── Middleware/
 │   │   │   └── AdminBasicAuth.php                ← gates /admin/* via ADMIN_USERNAME/PASSWORD
@@ -72,7 +74,13 @@ gym-website/                  ← Laravel project root
 ├── database/migrations/        ← users, gyms, otp_codes, gym_plans, gym_operating_hours,
 │                                   amenities(+pivot), bookings+settlements, gym_members
 ├── resources/views/
-│   ├── admin/settlements.blade.php               ← internal payout screen
+│   ├── admin/                                    ← internal admin panel (dark theme, shared.css)
+│   │   ├── layout.blade.php                      ← shell every admin page extends
+│   │   ├── partials/sidebar.blade.php            ← admin nav
+│   │   ├── partials/pager.blade.php              ← pagination (Laravel's default is Tailwind-only)
+│   │   ├── settlements.blade.php                 ← payout screen
+│   │   ├── gyms/index.blade.php, gyms/show.blade.php
+│   │   └── bookings/index.blade.php
 │   ├── emails/membership-reminder.blade.php
 │   └── *.blade.php                                ← owner dashboard UI references (see Frontend table)
 ├── routes/
@@ -380,11 +388,20 @@ GET    /owner/gym/payouts/summary             lifetime earnings, pending amount,
 ### Internal admin (web routes, HTTP Basic Auth via `admin.auth` — not Sanctum)
 
 ```
+GET  /admin/gyms                              gym listings (filter ?status=active|paused)
+GET  /admin/gyms/{gym}                        one listing in full — owner, location, pricing, photos, hours
+POST /admin/gyms/{gym}/status                 pause a live gym, or put a paused one back
+
+GET  /admin/bookings                          every booking, read-only
+                                              (filter ?status= &gym_id= &from= &to= &q=)
+
 GET  /admin/settlements                       payout tracking screen (filter ?status=pending|paid)
 POST /admin/settlements/{settlement}/toggle-paid   flip a settlement between pending/paid
 ```
 
 Gated by `ADMIN_USERNAME`/`ADMIN_PASSWORD` in `.env`, not a real user role — there is no admin role in this app. See `app/Http/Middleware/AdminBasicAuth.php`.
+
+The whole group also carries `throttle:20,1`. These are web routes, so they are **not** in the `api` middleware group and `throttle:api` never reaches them, and `AdminBasicAuth` has no rate limit of its own — without this the shared password could be guessed as fast as the server answers.
 
 ---
 
@@ -470,9 +487,19 @@ Lets a gym owner track their own regular/local members (not just travelers-via-p
 
 ---
 
-## Admin Settlements Panel
+## Admin Panel
 
-Internal tool (`/admin/settlements`, Basic Auth) for Raj to manually mark gym-owner payouts as paid after sending the UPI transfer by hand — the checkbox just updates `settlements.payout_status`, it doesn't move money. See `app/Http/Controllers/Admin/SettlementController.php` and `resources/views/admin/settlements.blade.php`.
+Internal, one operator, HTTP Basic Auth. Server-rendered Blade under `/admin/*` — no API, no Sanctum, no JavaScript framework, and nothing in the Next.js frontend repo. Every page extends `resources/views/admin/layout.blade.php` and is styled from `public/css/shared.css` only; that is the dark orange theme, **not** the frontend's chartreuse light theme, so don't mix tokens between the two. The plan behind it is `docs/admin-panel-plan.md`.
+
+**Gyms** (`/admin/gyms`) — this is *not* an approval queue. `RegisterService::registerOwner()` creates every gym as `active`, so a gym is live on the marketplace the moment its owner signs up, and that is deliberate. These pages are for the other direction: spot a listing that is wrong (no photos, a silly monthly rate, a bad address) and pause it. Pausing takes it out of search, off the featured list and 404s its public page immediately, because `NearbyGymController`, `FeaturedGymController` and the public `GymController` all require `status = 'active'`. Only `active` and `paused` can be set — `pending` is in the `gyms.status` enum but nothing produces it.
+
+**Bookings** (`/admin/bookings`) — read-only. Filter by status, gym and date range, or search a booking reference or a traveller's phone number. Nothing here edits a booking: a pass and the money behind it are not things to change by hand from a web page.
+
+**Settlements** (`/admin/settlements`) — mark a gym-owner payout as paid after sending the UPI transfer by hand. The checkbox just updates `settlements.payout_status`; it does not move money.
+
+All three lists are paginated through `resources/views/admin/partials/pager.blade.php`, because Laravel 9's built-in pagination views are written for Tailwind and there is none on this side. Each list is covered by a composite index from `2026_12_15_000000_add_indexes_for_admin_lists` — `(status, created_at)` on `gyms` and `bookings`, `(payout_status, created_at)` on `settlements` — with the equality column first so MySQL can use one index for both the filter and the sort.
+
+Not built, and each needs backend work first: reviews moderation (the `reviews` table has no hidden or flagged column at all, and hiding a review also means excluding it from `ReviewController::summary`, or it still moves the public star average), user suspension (no column), coverage areas (hardcoded in the frontend, not in the database) and platform analytics (no aggregate queries).
 
 ---
 
