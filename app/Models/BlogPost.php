@@ -2,7 +2,7 @@
 
 namespace App\Models;
 
-use App\Services\Blog\BlogDocument;
+use App\Services\Content\RichDocument;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Str;
@@ -15,7 +15,7 @@ use Illuminate\Support\Str;
  *
  * The body is stored as the editor's own document, as JSON, not as HTML.
  * The website builds its own markup from that document, so a post can only
- * ever produce the handful of tags we decided on - see BlogDocument, which
+ * ever produce the handful of tags we decided on - see RichDocument, which
  * is what decides that on the way in.
  */
 class BlogPost extends Model
@@ -80,7 +80,7 @@ class BlogPost extends Model
      */
     public function bodyDocument(): array
     {
-        return BlogDocument::withImageUrls($this->bodyStored());
+        return RichDocument::withImageUrls($this->bodyStored());
     }
 
     /**
@@ -94,7 +94,7 @@ class BlogPost extends Model
 
         // A row written before this format existed, or one somebody edited by
         // hand, must not take a page down.
-        return is_array($decoded) ? $decoded : BlogDocument::emptyDocument();
+        return is_array($decoded) ? $decoded : RichDocument::emptyDocument();
     }
 
     /**
@@ -104,7 +104,7 @@ class BlogPost extends Model
      */
     public static function readingMinutesFor(array $document): int
     {
-        $words = str_word_count(BlogDocument::plainText($document));
+        $words = str_word_count(RichDocument::plainText($document));
 
         // Even a one-line post is "1 min", never "0 min".
         return max((int) ceil($words / self::WORDS_PER_MINUTE), 1);

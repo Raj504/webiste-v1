@@ -27,6 +27,11 @@
             <span class="sidebar__item-icon">📝</span> Blog
         </a>
 
+        <a href="{{ route('admin.about') }}"
+           class="sidebar__item {{ request()->routeIs('admin.about*') ? 'is-active' : '' }}">
+            <span class="sidebar__item-icon">📄</span> About page
+        </a>
+
         <div class="sidebar__section-label">Money</div>
 
         <a href="{{ route('admin.settlements') }}"

@@ -9,7 +9,8 @@ use App\Http\Controllers\Admin\AuthController as AdminAuthController;
 // imported above. Same short name, two different controllers.
 use App\Http\Controllers\Admin\GymController as AdminGymController;
 use App\Http\Controllers\Admin\BookingController as AdminBookingController;
-use App\Http\Controllers\Admin\BlogImageController as AdminBlogImageController;
+use App\Http\Controllers\Admin\AboutSectionController as AdminAboutSectionController;
+use App\Http\Controllers\Admin\ContentImageController as AdminContentImageController;
 use App\Http\Controllers\Admin\BlogPostController as AdminBlogPostController;
 
 /*
@@ -85,9 +86,20 @@ Route::middleware(['admin.auth', 'throttle:60,1'])->prefix('admin')->group(funct
     Route::get('/blog',                   [AdminBlogPostController::class, 'index'])->name('admin.blog');
     Route::get('/blog/create',            [AdminBlogPostController::class, 'create'])->name('admin.blog.create');
     Route::post('/blog',                  [AdminBlogPostController::class, 'store'])->name('admin.blog.store');
-    Route::post('/blog/images',           [AdminBlogImageController::class, 'store'])->name('admin.blog.images');
+
+    // Pictures for anything written in the admin editor, blog or otherwise.
+    Route::post('/content/images',        [AdminContentImageController::class, 'store'])->name('admin.content.images');
+
     Route::get('/blog/{post}/edit',       [AdminBlogPostController::class, 'edit'])->name('admin.blog.edit');
     Route::post('/blog/{post}',           [AdminBlogPostController::class, 'update'])->name('admin.blog.update');
     Route::post('/blog/{post}/publish',   [AdminBlogPostController::class, 'togglePublished'])->name('admin.blog.publish');
     Route::post('/blog/{post}/delete',    [AdminBlogPostController::class, 'destroy'])->name('admin.blog.destroy');
+
+    Route::get('/about',                   [AdminAboutSectionController::class, 'index'])->name('admin.about');
+    Route::get('/about/create',            [AdminAboutSectionController::class, 'create'])->name('admin.about.create');
+    Route::post('/about',                  [AdminAboutSectionController::class, 'store'])->name('admin.about.store');
+    Route::get('/about/{section}/edit',    [AdminAboutSectionController::class, 'edit'])->name('admin.about.edit');
+    Route::post('/about/{section}',        [AdminAboutSectionController::class, 'update'])->name('admin.about.update');
+    Route::post('/about/{section}/move',   [AdminAboutSectionController::class, 'move'])->name('admin.about.move');
+    Route::post('/about/{section}/delete', [AdminAboutSectionController::class, 'destroy'])->name('admin.about.destroy');
 });

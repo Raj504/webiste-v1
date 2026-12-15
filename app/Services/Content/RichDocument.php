@@ -1,18 +1,19 @@
 <?php
 
-namespace App\Services\Blog;
+namespace App\Services\Content;
 
 use App\Models\GymImage;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 
 /**
- * The body of a blog post.
+ * A piece of writing somebody typed in the admin panel: a blog post, a
+ * section of the About page, anything else that follows.
  *
- * A post is stored as the editor's own document: a tree of nodes, as JSON.
+ * It is stored as the editor's own document: a tree of nodes, as JSON.
  * It is never stored as HTML. That is the whole safety story - the website
- * builds its own markup from this tree, so a post can only ever produce the
- * handful of tags we decided on, whatever somebody manages to put in the box.
+ * builds its own markup from this tree, so the writing can only ever produce
+ * the handful of tags we decided on, whatever somebody puts in the box.
  *
  * sanitise() is where that promise is kept. It rebuilds the tree from
  * scratch, copying across only the node types, mark types and attributes
@@ -20,15 +21,15 @@ use Illuminate\Support\Str;
  * admin panel does its own checking, but that runs in a browser and a browser
  * can be bypassed with one curl command, so this class never trusts it.
  */
-class BlogDocument
+class RichDocument
 {
-    /** Where images typed into a post are kept on the disk. */
-    public const IMAGE_FOLDER = 'blog-images';
+    /** Where images typed into any of it are kept on the disk. */
+    public const IMAGE_FOLDER = 'content-images';
 
     /** How large one image may be, in kilobytes. */
     public const MAX_IMAGE_KB = 4096;
 
-    /** Headings a post may use. The page's own <h1> is the title. */
+    /** Headings the writing may use. The page's own <h1> is its title. */
     private const HEADING_LEVELS = [2, 3];
 
     private const ALIGNMENTS = ['left', 'center', 'right', 'justify'];
@@ -36,7 +37,7 @@ class BlogDocument
     /** Addresses we are willing to write into a link. */
     private const SAFE_LINK_SCHEMES = ['https://', 'http://', 'mailto:'];
 
-    /** Node types a post may contain, and nothing else. */
+    /** Node types the writing may contain, and nothing else. */
     private const ALLOWED_NODES = [
         'paragraph',
         'heading',

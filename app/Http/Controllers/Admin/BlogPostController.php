@@ -4,7 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\BlogPost;
-use App\Services\Blog\BlogDocument;
+use App\Services\Content\RichDocument;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
@@ -48,7 +48,7 @@ class BlogPostController extends Controller
         return view('admin.blog.form', [
             'post'     => new BlogPost(),
             'topics'   => BlogPost::TOPICS,
-            'document' => BlogDocument::emptyDocument(),
+            'document' => RichDocument::emptyDocument(),
         ]);
     }
 
@@ -207,7 +207,7 @@ class BlogPostController extends Controller
      */
     private function documentFrom(string $json): array
     {
-        return BlogDocument::sanitise(json_decode($json, true));
+        return RichDocument::sanitise(json_decode($json, true));
     }
 
     private function validatePost(Request $request): array
