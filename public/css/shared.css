@@ -2956,3 +2956,24 @@ textarea.field__input {
     letter-spacing: 0.05em;
     white-space: nowrap;
 }
+
+/* The title in a table row, which opens the thing the row is about. It is
+   the quickest way in, so it has to look like a link and not like the text
+   around it. The row also carries an Edit button, for anybody who does not
+   think to click a title. */
+.row-link {
+  color: var(--text-primary);
+  font-weight: 600;
+  text-decoration: none;
+  border-bottom: 1px solid transparent;
+}
+
+.row-link:hover {
+  border-bottom-color: var(--brand);
+}
+
+.row-link:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 3px;
+  border-radius: 2px;
+}

@@ -24,7 +24,7 @@
                 @forelse ($posts as $post)
                     <tr>
                         <td>
-                            <a href="{{ route('admin.blog.edit', $post) }}" style="color:inherit;font-weight:600">
+                            <a href="{{ route('admin.blog.edit', $post) }}" class="row-link">
                                 {{ $post->title }}
                             </a>
                             <br>

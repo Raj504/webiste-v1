@@ -21,7 +21,7 @@
                     <th style="width:56px">Order</th>
                     <th>Heading</th>
                     <th>Updated</th>
-                    <th style="width:160px"></th>
+                    <th style="width:210px"></th>
                 </tr>
             </thead>
             <tbody>
@@ -29,8 +29,7 @@
                     <tr>
                         <td class="t-muted t-tabular">{{ $index + 1 }}</td>
                         <td>
-                            <a href="{{ route('admin.about.edit', $section) }}"
-                               style="color:inherit;font-weight:600">
+                            <a href="{{ route('admin.about.edit', $section) }}" class="row-link">
                                 {{ $section->heading }}
                             </a>
                         </td>
@@ -41,6 +40,9 @@
                             {{-- Each arrow is its own form: a GET that changed
                                  the order would be followed by any crawler. --}}
                             <div style="display:flex;gap:6px;justify-content:flex-end">
+                                <a href="{{ route('admin.about.edit', $section) }}"
+                                   class="btn btn--outline btn--sm">Edit</a>
+
                                 <form method="POST" action="{{ route('admin.about.move', $section) }}">
                                     @csrf
                                     <input type="hidden" name="direction" value="up">
