@@ -1,255 +1,214 @@
 # gymXpass platform admin panel — implementation plan
 
-Status: **proposal, not built.** Nothing in this document has been implemented. It is here to be read and approved (or argued with) before any application code is written.
+Status: **proposal, not built.** Nothing here has been implemented. It is for you to read and approve before any application code is written.
 
-Written against the two repositories as they stand today:
+**Revision note (15 Dec 2026).** An earlier draft of this plan proposed a third `admin` role on `users.role`, admin API endpoints behind Sanctum, and a route group inside the Next.js frontend. That is all dropped. The panel is for one person — you — and it is being built as server-rendered Blade pages on the backend host, extending the admin group that already exists in `routes/web.php`. This revision reflects that decision, and it makes the plan much smaller: **no schema change, no new auth mechanism, no API work, and the frontend repo at `C:\frontend` is not touched at all.**
 
-- Backend: `C:\xampp\htdocs\Gym\gym-website` (Laravel 9 API, this worktree)
-- Frontend: `C:\frontend` (Next.js 16 / React 19, App Router, branch `master`)
-
-A note on the root `CLAUDE.md` at `C:\xampp\htdocs\CLAUDE.md`: it describes a different Laravel codebase (Reportcard / Gateway V2) and does not apply to gymXpass. Everything below comes from reading this repository's own routes, models, migrations and services.
+Written against `C:\xampp\htdocs\Gym\gym-website` (Laravel 9) as it stands today. A note on the root `CLAUDE.md` at `C:\xampp\htdocs\CLAUDE.md`: it describes a different Laravel codebase (Reportcard / Gateway V2) and does not apply to gymXpass. Everything below comes from reading this repository's own routes, models, migrations, services and CSS.
 
 ---
 
-## 0. What exists today, before we add anything
+## 0. What exists today
 
-This matters because several assumptions people have about the current system turn out to be wrong, and the plan depends on the real state.
-
-**There are two user roles, and both are an enum.** `users.role` is `enum('traveler', 'owner')`, set in the original `create_users_table` migration. `otp_codes.role` is the same enum. `App\Models\User` exposes `isTraveler()` and `isOwner()`, and the auth form requests validate `role` as `in:traveler,owner`.
-
-**There is already an admin area, and it is not part of the API.** `routes/web.php` registers a basic-auth-gated page:
+**The admin area already exists and already works.** `routes/web.php`:
 
 ```php
 Route::middleware('admin.auth')->prefix('admin')->group(function () {
-    Route::get('/settlements', [SettlementController::class, 'index']);
-    Route::post('/settlements/{settlement}/toggle-paid', [SettlementController::class, 'togglePaid']);
+    Route::get('/settlements', [SettlementController::class, 'index'])->name('admin.settlements');
+    Route::post('/settlements/{settlement}/toggle-paid', [SettlementController::class, 'togglePaid'])->name('admin.settlements.toggle-paid');
 });
 ```
 
-It is a Blade view (`resources/views/admin/settlements.blade.php`, 105 lines) behind `App\Http\Middleware\AdminBasicAuth`, which compares a single shared username and password from `.env` (`ADMIN_USERNAME` / `ADMIN_PASSWORD`). Its own comment says the reason: "there's no admin role in the app". So the need for an operator surface is already proven, and one slice of it already works. This plan replaces that page eventually, but it does not break it on day one.
+Behind it sit three files that the new pages extend rather than replace:
 
-**Gym approval does not actually exist.** `gyms.status` is `enum('pending', 'active', 'paused')` defaulting to `pending`, and every public read filters on it — `NearbyGymController`, `FeaturedGymController` and `GymController::show` all require `status = 'active'`. The machinery for an approval gate is therefore already in place. But `App\Services\Auth\RegisterService::registerOwner()` hard-codes `'status' => 'active'` when creating the gym, while the API response it returns says *"Gym registered! We will verify your listing within 24 hours."* Nobody verifies anything. Every gym that signs up is live on the marketplace immediately. This is the single strongest argument for building the panel, and it is also the one change that must not ship before an admin exists to work the queue.
+- `app/Http/Middleware/AdminBasicAuth.php` — compares a shared username and password from `.env` (`ADMIN_USERNAME` / `ADMIN_PASSWORD`) using `hash_equals`. Registered as `admin.auth` in `Http\Kernel::$routeMiddleware`.
+- `app/Http/Controllers/Admin/SettlementController.php` — list with a `?status=` filter, plus a toggle action.
+- `resources/views/admin/settlements.blade.php` — 105 lines, a standalone HTML document pulling in `public/css/shared.css`.
 
-**Owner routes are not gated by role.** Nothing checks `isOwner()` on the way into the `owner/gym/*` routes. They work because each controller resolves the gym from the signed-in user (`$user->gym`), so a traveller hitting them simply has no gym. That is adequate today, and it means an admin account — which also has no gym — fails those routes harmlessly without extra work.
+Because the group lives in `routes/web.php`, it already runs inside the `web` middleware group: sessions, CSRF on POST, flash messages via `session('status')`. The settlements view already uses `@csrf` and a flash callout. New pages inherit all of that for free.
 
-**Email OTP is real; SMS is not.** `App\Services\Auth\OtpService` has two channels. The phone channel only writes the code to the log, because no SMS provider has been bought. The email channel sends over the same SMTP as invoices and works. Owners already sign in by email OTP (`POST /api/auth/owner/login/send-otp`, `POST /api/auth/owner/login`). This decides how an admin signs in.
+**The design system on this side is the dark one, not the chartreuse one.** `public/css/shared.css` is 2736 lines and defines its own tokens: `--brand: #FF5C1A` (orange), `--bg: #080808`, `--surface-1/2/3`, `--border-1/2`, `--text-primary: #f0ede8`, `--text-secondary`, `--text-muted`, semantic `--green/--blue/--yellow/--red`, radii `--r-sm` to `--r-xl`, and `--t-fast/base/slow`. It already ships every class the admin pages need: `.dash-layout`, `.sidebar` and its `sidebar__*` children, `.panel`, `.data-table`, `.chip`, `.pill` (`--green`, `--grey`), `.callout` (`--green`), `.t-display`, `.t-muted`, `.t-brand`, plus the `flex`/`gap-*`/`mb-*`/`mt-*` utilities the settlements view already leans on.
 
-**Email uniqueness is already scoped by role.** Migration `2026_12_14_000000_add_email_identity_for_owners` replaced the global unique index on `users.email` with a unique index on `(email, role)`, because the same person may hold a traveller account and an owner account. The schema already expects one email across several roles.
+This is a dark theme with light text, so the chartreuse-on-white contrast problem does not exist here. `--brand` orange on `#080808` reads fine, and `.t-brand` is already used for payout amounts in the settlements table. **Do not import the frontend's `globals.css` tokens, and do not introduce chartreuse.** Two design systems in one stylesheet would be worse than either.
 
-**Which frontend pages are real.** Worth correcting an older note: `app/dashboard/payouts/page.tsx` and `app/dashboard/reviews/page.tsx` now call real endpoints (`/owner/gym/payouts`, `/owner/gym/payouts/summary`, `/owner/gym/reviews`, `/owner/gym/reviews/summary`) and both carry comments saying an owner must never be shown invented money. Only `app/dashboard/analytics/page.tsx` is still sample data — hardcoded arrays behind a visible "Sample data" notice. Nothing in this plan should be built on top of analytics.
+`resources/views/partials/gym-sidebar.blade.php` is the precedent for a Blade sidebar: a plain `<aside class="sidebar">` with emoji icons and `route()` links. The admin sidebar copies its shape.
 
-**Coverage areas are not in the database.** `COVERAGE_AREAS` is a hardcoded array in `store/actions/gymAction.ts`, duplicated again in `app/sitemap.ts`. The `/gyms/nearby` endpoint caps its radius, so the frontend merges several hardcoded pockets to cover a city. There is no cities table, no endpoint, nothing an admin could edit.
+**Gym approval does not actually exist.** `gyms.status` is `enum('pending', 'active', 'paused')` defaulting to `pending`, and every public read filters on it — `NearbyGymController`, `FeaturedGymController` and `GymController::show` all require `status = 'active'`. The gate is built. But `App\Services\Auth\RegisterService::registerOwner()` hard-codes `'status' => 'active'` when it creates the gym, while the API response it returns says *"Gym registered! We will verify your listing within 24 hours."* Nobody verifies anything. Every gym that signs up is live on the marketplace immediately. This is the strongest reason to build the panel, and the one change that must not ship before there is a queue to work.
+
+**What the data model can and cannot support** — see section 3. Short version: gyms, bookings and settlements are fully there; reviews have no moderation state at all; coverage areas are not in the database; there are no aggregate queries for analytics.
 
 ---
 
 ## 1. Who the admin is
 
-**Recommendation: add a third value, `admin`, to the existing `users.role` enum. No separate table, no boolean flag. Admin accounts are created only by an artisan command, never by self-signup.**
+**Decided: nobody new. Keep `AdminBasicAuth` and the shared `.env` credentials. No `admin` role, no admins table, no flag, no migration.**
 
-### Why a third role
+You are the only operator, the mechanism already exists and already guards real money, and the whole point of building on this side is to not pay for a second identity system. The earlier draft's argument for a third role only made sense when the panel was going to be a Sanctum-authenticated API consumed by the Next app; on the Blade side it buys nothing and costs a schema change to `users.role` and `otp_codes.role`, both of which are MySQL enums needing a raw `ALTER TABLE` because this project has no `doctrine/dbal`.
 
-- **The schema already expects multiple roles per email.** The unique index is on `(email, role)`. An admin account can use an email address that already belongs to an owner or a traveller account without colliding. That was a deliberate decision made three weeks ago and it pays off here for free.
-- **The login path already exists and really sends mail.** Admins sign in by email OTP, reusing `OtpService`'s email channel. A separate admin users table would need its own guard, its own token provider, its own OTP storage and its own login controller — a second copy of auth, for a handful of staff accounts.
-- **`role` is already the discriminator everywhere.** `isOwner()`, `isTraveler()`, the `in:traveler,owner` validation rules, the `role:owner` Sanctum token ability, the `gx_session` cookie on the frontend. A third value slots into all of it. A boolean `is_admin` column would create a user who is *also* an owner, and every owner controller that assumes `$user->gym` exists would then need to think about whether the caller is wearing the owner hat or the admin hat. A role keeps the two apart.
-- **Sanctum abilities give a second, cheap check.** `RegisterService` already issues owner tokens as `$user->createToken('mobile', ['role:owner'])`. Admin tokens get `['role:admin']`, so a leaked owner token can never be replayed against an admin endpoint even if the role check were somehow bypassed.
+What this costs, stated plainly so it is a choice and not an accident:
 
-### Why not a separate `admins` table
+- **No record of who did what.** With one shared credential there is no user id to attach to an action. Fine for one person. The moment a second person needs access, this breaks, and that is the point at which the role-based plan from the earlier draft becomes worth its cost.
+- **No logout.** Browsers hold basic-auth credentials for the rest of the browser session. For a solo operator on their own machine, acceptable.
+- **The credential is in `.env`,** so it is as safe as the server is. It is not hashed anywhere, because there is nothing to hash it against.
 
-The usual reason to separate is that staff accounts need different columns (permissions, departments, audit trails) and must never be confused with customers. We have neither need: there is one operator today, and the panel's actions are few. If gymXpass later grows real staff with scoped permissions, a separate table (or a `permissions` JSON column on the admin user) is a clean later migration. Starting there now is building for a team that does not exist.
-
-### Why not a boolean flag
-
-Covered above: it creates dual-hatted users, and the whole codebase is already keyed on `role`.
-
-### The migration, and its one sharp edge
-
-`users.role` and `otp_codes.role` are both MySQL enums. This project does not install `doctrine/dbal`, so Laravel 9 cannot run `->change()`. Changing them needs a raw `ALTER TABLE`, exactly as migration `2026_12_14_000000_add_email_identity_for_owners` already does for `users.phone`:
-
-```sql
-ALTER TABLE users      MODIFY role VARCHAR(20) NOT NULL;
-ALTER TABLE otp_codes  MODIFY role VARCHAR(20) NOT NULL;
-```
-
-I recommend converting both to `VARCHAR(20)` rather than extending the enum to `enum('traveler','owner','admin')`. Reasons: the allowed values then live in one obvious place in PHP (a constant on `User` plus the form-request rules) instead of being split between a migration and a validator; and we never have to run another `ALTER TABLE` the next time a role is added. The cost is that the database no longer rejects a typo — acceptable, since every write path already goes through a validated form request or the seeding command.
-
-Sharp edge to verify before writing it: the statement is MySQL-specific and must be skipped on other drivers, same as the precedent. Laravel renders an enum on SQLite as a `varchar` with a `check` constraint listing the allowed values, so a throwaway local SQLite database built from the original create-table migrations would still reject `role = 'admin'`. `phpunit.xml` has its SQLite lines commented out and there are no real tests yet, so this only bites the local SQLite verification trick. Check it at the time; if it bites, the SQLite branch rebuilds the two tables.
-
-### Creating an admin
-
-A console command, `php artisan admin:create {email} {name}`, which creates the user with `role = 'admin'` and prints the result. No web signup, no API endpoint, no self-service. The public register and login form requests keep `in:traveler,owner` so `admin` can never arrive from outside. This is worth stating plainly in a comment on those rules, because the obvious "tidy-up" a year from now is to widen them to include every role.
+One thing the middleware already gets right: if either env var is missing or empty it denies everything, rather than letting a blank password through. It fails closed. Keep that behaviour when touching the file.
 
 ---
 
-## 2. Auth and access control
+## 2. Access control
 
-### How an admin signs in
+### The gate
 
-Reuse the owner email-OTP flow, under its own routes so the role is never inferred from a request body:
+`admin.auth` on the route group, exactly as now, applied to the group and never per route. Every new admin page and every new admin action goes inside that one group. There is no admin URL outside it.
 
-- `POST /api/auth/admin/login/send-otp` — body `{ email }`, throttled `throttle:5,1` like the owner route, on top of `OtpService`'s own per-address cap of 5 sends an hour.
-- `POST /api/auth/admin/login` — body `{ email, otp }`, returns a Sanctum token with the ability `role:admin`.
+Because this is server-rendered Blade, the middleware *is* the whole boundary — there is no second client-side guard to get confused about, and no token to leak. That is the real simplification of building here instead of in the Next app.
 
-No admin registration endpoint exists, by design (see above). If the email does not belong to an `admin` user, the send-OTP route returns the same generic answer it would for a wrong address — no "no such admin" tell.
+### Three things to fix about the gate while we are here
 
-### How admin endpoints are gated — server side, every one
+These are small, and they matter more once the panel can change gym status and mark money paid, not just display things.
 
-A new route middleware, `admin` → `App\Http\Middleware\EnsureAdmin`, registered in `Http\Kernel::$routeMiddleware`. It reads the authenticated user and returns 403 unless `role === 'admin'`. It is applied to the whole group, not per route:
+**HTTPS is mandatory, and nothing in this codebase currently enforces it.** Basic auth sends the username and password, base64-encoded (which is encoding, not encryption), on *every single request* to the admin area. Over plain HTTP those credentials travel in the clear, repeatedly, and anyone on the network path can read them. There is no `URL::forceScheme('https')` in any service provider and `SESSION_SECURE_COOKIE` is left to the environment. Before the panel grows any destructive action, confirm the Webeyesoft host terminates TLS and redirects HTTP to HTTPS for this domain, and set `SESSION_SECURE_COOKIE=true`. If the host cannot guarantee HTTPS, do not add the gym-status or mark-paid actions to this panel until it can.
 
-```php
-Route::middleware(['auth:sanctum', 'admin'])->prefix('admin')->group(function () {
-    // every admin endpoint lives in here
-});
-```
+**There is no brute-force protection.** `routes/web.php` is not in the `api` middleware group, so `throttle:api` never applies to it, and `AdminBasicAuth` has no rate limiting of its own. An attacker can guess the password as fast as the server will answer. Add `throttle:20,1` to the admin group alongside `admin.auth` — twenty requests a minute is generous for one human clicking around and useless for a password guesser.
 
-Two layers, both server-side: `auth:sanctum` proves who you are, `EnsureAdmin` proves what you are. Controllers in the group may then assume an admin and need no per-action check. Where an action is destructive (changing a gym's status, marking money paid), the controller still validates its own input and the route still names the exact resource — no bulk endpoints in phase 1.
+**Pick a strong password.** With no rate limit today and no account lockout ever, the password is the only thing standing between the internet and a page that can mark payouts paid. A long random string from a password manager, not a memorable one.
 
-### How the frontend gates it, and why that is not the gate
-
-`C:\frontend\middleware.ts` gets `/admin` added to its prefix list, matching on the `gx_session` cookie value `admin`.
-
-**This is routing, not security, and it must never be the only gate.** The file says so itself in its own header comment: the cookie carries no token, proves nothing, and anyone can set it by hand from the browser console. Its entire job is to stop a logged-out visitor landing on an empty shell. The real boundary is the Bearer token on each request plus `auth:sanctum` and `EnsureAdmin` on the Laravel side. Concretely, this means:
-
-- Every admin endpoint carries `['auth:sanctum', 'admin']`. There is no admin endpoint that is "fine to leave open because the UI hides it".
-- No admin data is ever embedded in a server-rendered page that the middleware alone protects.
-- A reviewer should be able to delete `middleware.ts` entirely and have no data leak — only an uglier experience.
-
-One more frontend-side point: the panel is not linked from anywhere public, and `/admin` should be disallowed in `robots.txt` / the `robots` export. That is tidiness, not protection.
-
-### Two things the frontend needs besides the cookie
-
-- `utils/session.ts` currently types `SessionRole` as `"traveler" | "owner"`. It gains `"admin"`.
-- `middleware.ts` currently sends any signed-in non-owner away from `/dashboard` to `/search`. An admin hitting `/dashboard` should go to `/admin`, not `/search`, and an owner hitting `/admin` should go to `/dashboard`. Both are three lines in the existing `startsWithAny` structure.
+None of these three changes anything about how the panel works; they are the cost of the panel being reachable from the internet.
 
 ---
 
-## 3. What the admin panel does, and whether the backend can back it
+## 3. What the panel does, and whether the backend can back it
 
-Honest column: "Data" means the tables and columns already exist; "API" means an endpoint an admin could actually call.
+Honest column: "Data" means the tables and columns already exist. Since this is Blade, a controller reads Eloquent directly — there is no separate API layer to build, so the only question per area is whether the data is there.
 
-| Area | Data | API | What has to be built |
-| --- | --- | --- | --- |
-| Gym approval / verification | **Yes** | **No** | `gyms.status` exists and all public reads already filter on `active`. Needs admin list + status-change endpoints, and the `RegisterService` default changed from `active` to `pending`. |
-| Bookings oversight | **Yes** | **No** (owner- and traveller-scoped only) | `bookings` holds ref, dates, amount, status, Razorpay ids. Needs a cross-gym admin list with filters, plus an index. |
-| Payouts | **Yes** | **Partly** (Blade page, not API) | `settlements` holds the full money breakdown, the UPI snapshot, `payout_status`, `paid_at` and a `markAsPaid()` method. Needs an API wrapper around what the Blade page already does, plus an index. |
-| Users and owners | **Partly** | **No** | `users` exists with role and soft deletes. There is no suspended / banned state at all. |
-| Reviews moderation | **No** | **No** | `reviews` has no moderation state — no hidden, flagged or removed column, and no reporting mechanism. Deleting the row is the only possible action today. |
-| Coverage areas / cities | **No** | **No** | Hardcoded array in two frontend files. Needs a table, a public read endpoint, admin CRUD, and both frontend files changed to fetch it. |
-| Platform analytics | **No** | **No** | No aggregate queries exist. The owner analytics page is still sample data. Do not build on it. |
+| Area | Data exists? | Work needed |
+| --- | --- | --- |
+| Gym approval / verification | **Yes** | Controller + view + a status action. `RegisterService` default changed from `active` to `pending`. No schema change. |
+| Payouts | **Yes** | **Already built.** The existing settlements page does this. |
+| Bookings oversight | **Yes** | Controller + view, plus one index migration. |
+| Users and owners | **Partly** | Listing is easy. There is no suspended or banned state anywhere. |
+| Reviews moderation | **No** | `reviews` has no moderation column at all. Needs `hidden_at` plus filtering in two places. |
+| Coverage areas / cities | **No** | Not in the database. Hardcoded in two frontend files. |
+| Platform analytics | **No** | No aggregate queries exist. |
 
 ### Area by area
 
-**Gym approval.** The cheapest high-value thing in the whole plan, because the data model is already shaped for it and the public endpoints already honour it. Work: `GET /api/admin/gyms?status=pending|active|paused` (paginated, with owner name and contact eager-loaded to avoid N+1), `GET /api/admin/gyms/{id}`, `POST /api/admin/gyms/{id}/status` taking one of the three values. Then flip `RegisterService` to create gyms as `pending`.
+**Gym approval — the reason to build this.** The data model is already shaped for it and the public endpoints already honour it, so this is a controller, a view, and one POST action.
 
-That flip is a real product change and needs your explicit sign-off: from the moment it lands, a gym that signs up is invisible on the marketplace until somebody approves it. It must not ship before the queue is workable, and existing gyms must not be touched — no backfill, no mass status change, nothing written to live rows without your say-so.
+- `GET /admin/gyms` — paginated list with a `?status=pending|active|paused` chip filter, mirroring how the settlements page does its filter. Eager-load the owner (`Gym::with('owner')`) so a 50-row page is two queries, not fifty-one.
+- `GET /admin/gyms/{gym}` — one gym with everything needed to judge it: owner name and contact, address, coordinates, monthly rate and the derived `pricing`, the photos (`$gym->photoUrls()`), amenities, operating hours.
+- `POST /admin/gyms/{gym}/status` — sets one of the three existing enum values, `@csrf` protected, redirecting back with a flash callout like the settlements toggle does.
 
-Optional, and I would skip it in phase 1: a `verified_at` timestamp and a `status_note` for why something was rejected. Nice for a support conversation, not needed to unblock anything.
+Then the separate product change: flip `RegisterService::registerOwner()` to create gyms as `pending`. **This needs your explicit yes, because from the moment it lands a gym that signs up is invisible on the marketplace until you approve it.** It must not ship before the queue page works. Existing gym rows are not touched — no backfill, no mass status change, nothing written to live data.
 
-**Bookings oversight.** All the data is there. `GET /api/admin/bookings` with filters on status, gym and date range, eager-loading user, gym and plan. One caveat for the scale rule: `bookings` indexes `razorpay_order_id` and `razorpay_payment_id`, and the foreign keys get indexes, but `status` and `created_at` do not. A filtered, date-sorted admin list over a large table would scan. Add a composite index — `(status, created_at)`, and `(gym_id, created_at)` if the per-gym view gets built — in the same migration, before the endpoint ships.
+Worth knowing: the signup API response already promises verification within 24 hours, so this change makes the product honest rather than changing what owners were told.
 
-**Payouts.** This is the most finished part of the system: the breakdown, the commission percentage at time of booking, the UPI snapshot, the paid flag and timestamp are all there, and the Blade page already lists and toggles them. The API version is `GET /api/admin/settlements?payout_status=` plus `POST /api/admin/settlements/{id}/mark-paid`. Same index caveat: `payout_status` and `created_at` are unindexed, and the existing page already does `COUNT` and `SUM` over `payout_status = 'pending'` on every load, so an index on `(payout_status, created_at)` is overdue regardless of this plan.
+**Payouts — already done.** The settlements page does exactly this job: the full money breakdown, the commission percentage at time of booking, the UPI snapshot, the paid flag and timestamp, and a checkbox that calls `Settlement::markAsPaid()`. Nothing to build. Two small improvements worth folding in when the panel grows a shared layout:
 
-Deliberate non-goal, inherited from the owner-facing routes' own comment: there is no endpoint that *moves* money. Marking a settlement paid records that a human sent a UPI transfer. Automated payouts stay out of scope.
+- `settlements.payout_status` and `created_at` are unindexed, and `index()` runs a `COUNT` and a `SUM` over `payout_status = 'pending'` on every page load. An index on `(payout_status, created_at)` is overdue regardless of this plan.
+- The page is a standalone HTML document. When the shared admin layout lands (section 4), it should extend that instead, so there is one sidebar and not two copies of a `<head>`.
 
-**Users and owners.** Listing and searching users is easy (`GET /api/admin/users?role=&q=`, indexed on what it filters). What does not exist is any notion of suspension. `users` has soft deletes, so "remove this account" is possible, but soft-deleting an owner is crude — their gym rows stay, their bookings stay, and nothing in the app treats a soft-deleted user specially. A proper suspended state needs a new column (`suspended_at`) plus every auth path checking it. I would not build account suspension in the first slices; pausing a gym (`status = 'paused'`) already achieves the thing you would most often actually want, which is taking a bad listing off the marketplace without destroying anything.
+Deliberate non-goal, inherited from the owner-facing routes' own comment: nothing here *moves* money. Marking a settlement paid records that a human sent a UPI transfer.
 
-**Reviews moderation.** Flagging honestly: **this cannot be built as moderation today.** The `reviews` table has `rating`, `comment`, `owner_reply`, `replied_at` and nothing else. There is no hidden flag, no reported-by, no moderation log. Hiding a review means a new column (`hidden_at` is enough) and then changing both `ReviewController::publicIndex` and `ReviewController::summary` to exclude hidden rows — otherwise a hidden review still moves the public star average, which is worse than not hiding it. That is a small, contained piece of backend work, but it is backend work, and no admin UI should be drawn for it before the column and the filtering exist.
+**Bookings oversight.** All the data is there — `bookings` holds `booking_ref`, dates, amount, status, and the Razorpay order and payment ids. A `GET /admin/bookings` page with filters on status, gym and date range, eager-loading user, gym and plan.
 
-**Coverage areas / cities.** The most expensive item for the least urgent payoff. Today a new city means editing a hardcoded array in `store/actions/gymAction.ts`, remembering to edit the matching list in `app/sitemap.ts`, and redeploying the frontend — if you forget, that city's gyms never appear in search. Making it admin-editable needs a `coverage_areas` table (city, area label, lat, lng, radius, active), a public read endpoint, admin CRUD, and both frontend files rewritten to fetch instead of hardcode, including whatever caching keeps the search page fast. Real work, several days, and it buys you something you currently do a few times a year. Phase 3 at the earliest, and only when adding cities starts to hurt.
+One caveat for the scale rule: `bookings` indexes `razorpay_order_id` and `razorpay_payment_id` and gets indexes on its foreign keys, but `status` and `created_at` have none. A filtered, date-sorted admin list over a large table would scan. Add `(status, created_at)` — and `(gym_id, created_at)` if a per-gym view gets built — in the same migration, before the page ships.
 
-**Platform analytics.** Explicitly out of scope. There are no aggregate queries, the owner-facing analytics page is still invented figures behind a warning banner, and a platform-wide version would need its own query work and its own indexes. Counting rows in the approval queue and summing pending payouts covers what an operator actually needs on day one, and both of those come free with the pages above.
+**Users and owners.** Listing and searching is easy: `GET /admin/users` with a role filter and a name/phone/email search. What does not exist is any notion of suspension. `users` has soft deletes, so "remove this account" is technically possible, but soft-deleting an owner is crude — their gym rows stay, their bookings stay, and nothing in the app treats a soft-deleted user specially. A real suspended state needs a new column plus every auth path checking it.
+
+I would not build suspension. Pausing a gym (`status = 'paused'`) already achieves the thing you would actually want most of the time, which is taking a bad listing off the marketplace without destroying anything.
+
+**Reviews moderation — cannot be built today.** Flagging this honestly: the `reviews` table has `rating`, `comment`, `owner_reply`, `replied_at` and nothing else. No hidden flag, no reported-by, no moderation log. Deleting the row is the only action currently possible.
+
+Hiding a review means adding a column (`hidden_at` is enough) and then changing **both** `ReviewController::publicIndex` and `ReviewController::summary` to exclude hidden rows. Miss the second one and a hidden review still moves the public star average, which is worse than not hiding it at all. Small, contained backend work — but it is backend work, and no admin page should be drawn for it before the column and the filtering exist.
+
+**Coverage areas / cities — not in the database.** `COVERAGE_AREAS` is a hardcoded array in `C:\frontend\store\actions\gymAction.ts`, duplicated again in `app\sitemap.ts`. The `/gyms/nearby` endpoint caps its radius, so the frontend merges several hardcoded pockets to cover a city. Adding a city today means editing both files and redeploying the frontend; forget one and that city's gyms never appear in search.
+
+Making it admin-editable needs a `coverage_areas` table, a public read endpoint, admin CRUD, **and changes in the frontend repo** — which is the one thing this plan otherwise avoids entirely. Most expensive item, least urgent payoff. Later, or never.
+
+**Platform analytics — out of scope.** No aggregate queries exist, and the owner-facing analytics page in the Next app is still invented figures behind a visible "Sample data" notice. A platform-wide version needs its own query work and its own indexes. Counting rows in the approval queue and summing pending payouts covers what one operator actually needs, and both come free with the pages above.
 
 ---
 
-## 4. Where the panel lives
+## 4. Where it lives and how it is put together
 
-**Recommendation: a route group inside the existing frontend, at `C:\frontend\app\admin\**`, with its own layout and sidebar. Not a separate application.**
-
-What it reuses as-is, with no new design system:
-
-- `app/globals.css` and its tokens — `--brand`, `--brand-ink`, `--brand-link`, `--bg`, `--surface-1`, `--border-1`, `--text-primary`, `--text-secondary`, the `--r-*` radii, `--t-fast`. No new tokens, no new colours. The contrast rule holds: brand-coloured text on the light background uses `--brand-link`, never `--brand`, and money is `--text-primary`.
-- The existing `dash-*` and `sidebar__*` CSS classes, which already cover a sidebar shell, a topbar with title and subtitle, cards and tables.
-- `components/icons/Icon`, `components/Wordmark`, `utils/axios/axiosClient` (token interceptor included), `components/PersistBoundary`, and the redux store conventions in `store/slices` and `store/actions`.
-
-What it does not reuse directly: `components/dashboard/DashboardSidebar.tsx`. It is owner-specific — it reads `state.gym`, shows the gym name and a "Partner" badge, and its logout copy says "You'll need your mobile number and an OTP". Copy its structure into `components/admin/AdminSidebar.tsx` with admin nav items and admin copy, keeping the same class names. Trying to make one component serve both roles with conditionals would be the over-abstraction the house style rules out.
-
-Why not a separate app: a second Next project means a second copy of `globals.css` that drifts from this one within a month, a second axios setup, a second deploy, a second build to keep green. The admin panel has maybe a dozen screens and shares every primitive with the owner CRM.
-
-The one honest objection to co-locating is that the admin routes live in the same application as the public marketplace. That is a URL-shape concern, not an access concern: the App Router code-splits per route so public visitors never download admin code, the panel is linked from nowhere, and — the part that actually matters — every byte of admin data comes from an endpoint behind `auth:sanctum` and `EnsureAdmin`.
-
-Layout sketch, mirroring `app/dashboard`:
+Everything inside this repository, under the existing admin group.
 
 ```
-app/admin/layout.tsx          — PersistBoundary + AdminSidebar, same shell as the owner layout
-app/admin/page.tsx            — the queue: gyms awaiting approval
-app/admin/gyms/page.tsx       — all gyms, filterable by status
-app/admin/gyms/[id]/page.tsx  — one gym, with the approve / pause / activate action
-app/admin/bookings/page.tsx   — phase 2
-app/admin/settlements/page.tsx— phase 2
-components/admin/AdminSidebar.tsx
+routes/web.php                              — add routes to the existing admin.auth group
+app/Http/Controllers/Admin/GymController.php      — new (name it AdminGymController or keep
+                                                     the Admin\ namespace; the namespace
+                                                     already distinguishes it from the
+                                                     public App\Http\Controllers\GymController)
+app/Http/Controllers/Admin/BookingController.php  — phase 2
+resources/views/admin/layout.blade.php      — new: <head>, shared.css, sidebar, @yield('content')
+resources/views/admin/partials/sidebar.blade.php  — new, shaped like partials/gym-sidebar.blade.php
+resources/views/admin/gyms/index.blade.php  — new
+resources/views/admin/gyms/show.blade.php   — new
+resources/views/admin/settlements.blade.php — existing; later rewritten to @extends the layout
 ```
+
+The naming collision is worth a comment in the file: `App\Http\Controllers\GymController` already exists as the public one. The `Admin\` namespace keeps them apart, the same way `Admin\SettlementController` already sits beside nothing else of that name.
+
+**The layout.** The current settlements view is a standalone HTML document with an inline `max-width:1200px` wrapper and no sidebar. With more than one page there needs to be a `resources/views/admin/layout.blade.php` holding the `<head>`, the `shared.css` link and a sidebar, with pages doing `@extends('admin.layout')` and `@section('content')`. Build the layout as part of phase 1 and move settlements onto it in the same phase — it is a ten-minute change and it stops the duplication before there are three copies of it.
+
+**Styling rules, so nothing drifts:**
+
+- `public/css/shared.css` and its existing classes only. `.panel` for cards, `.data-table` for tables, `.chip` for filters, `.pill` for statuses, `.callout` for flash messages.
+- Its tokens only — `--brand`, `--bg`, `--surface-1/2/3`, `--border-1/2`, `--text-primary/secondary/muted`, `--green/--blue/--yellow/--red`, `--r-*`, `--t-fast`. No new tokens, no chartreuse, nothing from the frontend's `globals.css`.
+- The settlements view sets a handful of one-off sizes inline (`font-size:12px`, `font-family:var(--font-mono)` for booking refs). Follow the same habit rather than growing a second stylesheet. If a pattern repeats across three pages, then it earns a class in `shared.css`.
+- Emoji for sidebar icons, matching `partials/gym-sidebar.blade.php`. No icon library on this side.
+
+**What is deliberately not here:** no JavaScript framework, no build step, no API endpoints, no Sanctum, and no changes in `C:\frontend` — not `middleware.ts`, not `utils/session.ts`, not a single file. Plain forms posting to Laravel with `@csrf`, redirecting back with a flash message, exactly like the toggle that already works.
 
 ---
 
 ## 5. Phasing
 
-### Phase 1 — an admin who can approve gyms
+### Phase 1 — the approval queue
 
-The smallest thing that is genuinely useful. It closes the gap where every gym that signs up goes live unchecked.
+The smallest useful thing. It closes the gap where every gym that signs up goes live unchecked.
 
-Backend:
+1. `throttle:20,1` added to the admin route group, and HTTPS confirmed on the host (section 2).
+2. `resources/views/admin/layout.blade.php` and `admin/partials/sidebar.blade.php`.
+3. `resources/views/admin/settlements.blade.php` rewritten to `@extends` the new layout — same output, no duplicated `<head>`.
+4. `Admin\GymController` with `index`, `show` and `updateStatus`, plus the three routes in the existing group.
+5. `admin/gyms/index.blade.php` (status chips, owner eager-loaded) and `admin/gyms/show.blade.php` (full detail with approve / pause / activate).
+6. **Separately, and only with your explicit approval:** `RegisterService::registerOwner()` creates gyms as `pending`. No backfill, no change to existing rows.
 
-1. Migration converting `users.role` and `otp_codes.role` to `VARCHAR(20)` (raw `ALTER TABLE` on MySQL, skipped on other drivers), with the allowed values moved to a constant on `User`.
-2. `User::isAdmin()`, and a comment on the register/login form requests saying why they stay `in:traveler,owner`.
-3. `php artisan admin:create {email} {name}`.
-4. `App\Http\Middleware\EnsureAdmin` plus the `admin` entry in `Http\Kernel::$routeMiddleware`.
-5. `POST /api/auth/admin/login/send-otp` and `POST /api/auth/admin/login`, reusing the owner email-OTP path, token ability `role:admin`.
-6. `GET /api/admin/gyms?status=`, `GET /api/admin/gyms/{id}`, `POST /api/admin/gyms/{id}/status` — all inside the `['auth:sanctum', 'admin']` group, with owner eager-loaded.
-7. **Separately, and only with your explicit approval:** change `RegisterService::registerOwner()` to create gyms as `pending`. No backfill and no change to existing gym rows.
+Nothing in phase 1 needs a migration.
 
-Frontend:
+### Phase 2 — bookings oversight
 
-8. `app/admin/layout.tsx`, `components/admin/AdminSidebar.tsx`.
-9. `app/admin/page.tsx` — pending gyms, with approve and reject actions.
-10. `app/admin/gyms/page.tsx` and `app/admin/gyms/[id]/page.tsx`.
-11. An admin login route, and `"admin"` added to `SessionRole` and to `middleware.ts`.
+7. Index migration: `(status, created_at)` on `bookings`, `(payout_status, created_at)` on `settlements`.
+8. `Admin\BookingController` plus `admin/bookings/index.blade.php`, with filters and eager-loaded relations.
 
-What phase 1 deliberately leaves alone: the existing basic-auth Blade settlements page keeps running, untouched. It is the only way to mark payouts paid until phase 2 replaces it.
+### Phase 3 — only if it is actually hurting
 
-### Phase 2 — money and bookings oversight
+9. `reviews.hidden_at`, filtering in **both** `ReviewController::publicIndex` and `ReviewController::summary`, and an `admin/reviews` page.
+10. `admin/users` listing with a role filter and search.
 
-Backend: the index migration for `bookings` and `settlements`; `GET /api/admin/bookings` with filters; `GET /api/admin/settlements` and `POST /api/admin/settlements/{id}/mark-paid`.
-
-Frontend: `app/admin/bookings/page.tsx` and `app/admin/settlements/page.tsx`.
-
-Ends with deleting `routes/web.php`'s admin group, `Admin\SettlementController`, `AdminBasicAuth`, `config/admin.php` and `resources/views/admin/settlements.blade.php` in one commit — once, and only once, the new page does the same job. Two admin surfaces with two different auth mechanisms is worse than either alone.
-
-### Phase 3 — moderation and user management, if they are actually hurting
-
-Backend: `reviews.hidden_at` plus filtering in `publicIndex` **and** `summary`; `GET /api/admin/users`; optionally `users.suspended_at` with checks on every auth path.
-
-Frontend: `app/admin/reviews/page.tsx`, `app/admin/users/page.tsx`.
-
-Worth doing only when there is a bad review or a bad account you actually need to deal with. Until then it is UI over a problem you do not have.
+Worth doing when there is a bad review or a bad account you actually need to deal with. Until then it is a page for a problem you do not have.
 
 ### Later, or never
 
-Coverage areas as a table with admin CRUD; platform analytics; automated payouts. Each is real work with a thin payoff at current volume.
+Coverage areas as a table with admin CRUD (needs frontend changes too); platform analytics; automated payouts; a real admin identity with a per-person login and an audit trail — that last one is what to build the day a second person needs access, and the earlier draft of this plan is the sketch for it.
 
 ---
 
 ## 6. Rules this plan holds itself to
 
-- **No database writes without permission.** Nothing here runs an update or a delete against live data on its own. The one product change that alters behaviour for real gyms — making new signups `pending` — is called out separately and waits for an explicit yes. No backfill of existing rows is proposed anywhere.
-- **Every admin list is indexed.** `bookings` and `settlements` both need composite indexes before their admin lists ship; that migration is part of phase 2, not an afterthought. Every list eager-loads its relations so a 50-row page is a handful of queries, not 150.
-- **Simple enough to read in one pass.** One middleware with one comparison. One controller per area. No policy classes, no gates, no permission system, no abstract base admin controller.
-- **Server-side enforcement, always.** `middleware.ts` is routing. `auth:sanctum` plus `EnsureAdmin` is the gate, on every endpoint, with no exceptions.
-- **No UI over data that does not exist.** Reviews moderation, user suspension, coverage areas and platform analytics are each marked as needing backend work first, rather than drawn as screens that would show invented figures.
+- **No database writes without permission.** Nothing here runs an update or delete against live data on its own. The one behaviour change for real gyms — making new signups `pending` — is called out separately and waits for an explicit yes. No backfill is proposed anywhere.
+- **Every list is indexed and eager-loaded.** The `bookings` and `settlements` indexes land before the pages that need them. Every list eager-loads its relations, so a 50-row page is a handful of queries rather than 150.
+- **Simple enough to read in one pass.** One middleware with one comparison, one controller per area, one Blade view per page, plain forms. No policies, no gates, no permission system, no base admin controller.
+- **No UI over data that does not exist.** Reviews moderation, user suspension, coverage areas and platform analytics are each marked as needing backend work first, rather than drawn as pages that would show invented figures.
+- **One design system on this side.** `shared.css` as it stands. The frontend's chartreuse tokens stay in the frontend.
 
 ---
 
 ## Open questions for you
 
-1. **Approval gate:** do you want new gyms to land as `pending` and stay invisible until approved? That is the point of phase 1, but it changes signup behaviour for real gyms and should not land before the queue works.
-2. **Reject vs pause:** when you turn down a gym, should its status become `paused` (reusable, and it already exists) or should we add a distinct `rejected` value? `paused` keeps phase 1 free of schema work.
-3. **How many admins:** one account for you, or a few for staff? One account keeps the plan as written; several would make an audit trail of who approved what worth considering sooner.
-4. **Phase 1 or phase 2 for payouts:** the Blade page works, so payouts can wait. But if marking transfers paid is the thing you touch most often, it is a small lift to bring it forward and delete the Blade page sooner.
+1. **Approval gate:** do you want new gyms to land as `pending` and stay invisible until you approve them? That is the point of phase 1, but it changes signup behaviour for real gyms, so it ships only on your word and only after the queue page works.
+2. **Reject vs pause:** when you turn a gym down, should its status become `paused` — which already exists and needs no schema change — or do you want a distinct `rejected` value?
+3. **HTTPS on the Webeyesoft host:** is the admin domain served over HTTPS with an HTTP redirect? I need to know before adding the status and mark-paid actions, for the reason in section 2.
+4. **Scope of phase 1:** approval queue only, or do you also want the bookings list in the first slice? Bookings needs one index migration, so it is slightly more than a page.
