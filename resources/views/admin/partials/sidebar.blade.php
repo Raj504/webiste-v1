@@ -22,6 +22,11 @@
             <span class="sidebar__item-icon">📅</span> Bookings
         </a>
 
+        <a href="{{ route('admin.blog') }}"
+           class="sidebar__item {{ request()->routeIs('admin.blog*') ? 'is-active' : '' }}">
+            <span class="sidebar__item-icon">📝</span> Blog
+        </a>
+
         <div class="sidebar__section-label">Money</div>
 
         <a href="{{ route('admin.settlements') }}"

@@ -18,6 +18,7 @@ use App\Http\Controllers\Api\BookingController;
 use App\Http\Controllers\Api\FeaturedGymController;
 use App\Http\Controllers\Api\PayoutController;
 use App\Http\Controllers\Api\RazorpayWebhookController;
+use App\Http\Controllers\Api\BlogPostController;
 use App\Http\Controllers\Api\ReviewController;
 use Illuminate\Support\Facades\Route;
 
@@ -80,6 +81,11 @@ Route::get('/gyms/{gymId}/reviews', [ReviewController::class, 'publicIndex'])
 Route::get('/gyms/{id}', [GymController::class, 'show'])->whereNumber('id');
 
 // Called by Razorpay's servers, not the FE — must stay outside auth:sanctum.
+// Public: the blog at /blog on the website. Read-only, and only ever serves
+// posts that have been published in the admin area.
+Route::get('/blog-posts',         [BlogPostController::class, 'index']);
+Route::get('/blog-posts/{slug}',  [BlogPostController::class, 'show']);
+
 Route::post('/webhooks/razorpay', [RazorpayWebhookController::class, 'handle']);
 
 Route::middleware('auth:sanctum')->group(function () {
