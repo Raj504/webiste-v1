@@ -595,6 +595,27 @@ textarea.field__input {
   line-height: 1.6;
 }
 
+/* A field that holds something typed rather than written: article text where
+   leading "## " and "- " matter, so an even width makes them easy to spot. */
+.field__input--code {
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+
+/* The line of explanation under an input. Block, because an inline span after
+   a full-width input wraps against the field below it. */
+.field__hint {
+  display: block;
+  margin-top: 7px;
+  /* Capped, because a hint set across the full width of a wide field is a
+     single long line that nobody reads. */
+  max-width: 62ch;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+.field__hint strong { color: var(--text-primary); font-weight: 600; }
+
 /* Phone field — flag + code prefix */
 .field__phone {
   display: flex;
