@@ -2,6 +2,7 @@
 
 namespace App\Services\Auth;
 
+use App\Exceptions\OtpDeliveryException;
 use App\Mail\OtpMail;
 use App\Models\OtpCode;
 use Illuminate\Support\Carbon;
@@ -215,7 +216,20 @@ class OtpService
      */
     private function dispatchEmail(string $email, string $code): void
     {
-        Mail::to($email)->send(new OtpMail($code, (int) (self::EXPIRY_SECONDS / 60)));
+        try {
+            Mail::to($email)->send(new OtpMail($code, (int) (self::EXPIRY_SECONDS / 60)));
+        } catch (\Throwable $e) {
+            // Log the real transport error, then hand the caller something it
+            // can turn into a JSON response. An uncaught transport failure
+            // bubbles out as a 500 and the browser blames CORS for it.
+            Log::error('[OTP] Email dispatch failed for ' . $email . ': ' . $e->getMessage());
+
+            throw new OtpDeliveryException(
+                'Could not send the code to your email right now. Please try again.',
+                0,
+                $e
+            );
+        }
     }
 
     /**

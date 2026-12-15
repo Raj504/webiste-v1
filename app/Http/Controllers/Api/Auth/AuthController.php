@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\Auth;
 
+use App\Exceptions\OtpDeliveryException;
 use App\Helpers\ApiResponse;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Auth\RegisterOwnerRequest;
@@ -76,6 +77,10 @@ class AuthController extends Controller
     {
         try {
             $this->otpService->sendToEmail($request->email, 'owner');
+        } catch (OtpDeliveryException $e) {
+            // Mail transport failed. Answer with JSON so the browser sees a
+            // real error instead of a header-less 500 it reports as CORS.
+            return ApiResponse::serverError($e->getMessage());
         } catch (\RuntimeException $e) {
             // Rate-limit exceeded
             return ApiResponse::tooManyRequests($e->getMessage());

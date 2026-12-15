@@ -41,7 +41,11 @@ return [
             'encryption' => env('MAIL_ENCRYPTION', 'tls'),
             'username' => env('MAIL_USERNAME'),
             'password' => env('MAIL_PASSWORD'),
-            'timeout' => null,
+            // A null timeout lets a blocked outbound port hang the request
+            // until PHP's max_execution_time kills it. That kind of death
+            // returns a bare Apache 500 with no CORS headers, so the browser
+            // reports it as a CORS failure instead of a mail failure.
+            'timeout' => env('MAIL_TIMEOUT', 10),
             'auth_mode' => null,
         ],
 
