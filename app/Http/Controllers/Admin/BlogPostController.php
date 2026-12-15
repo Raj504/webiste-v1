@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\BlogPost;
+use App\Services\Blog\BlogDocument;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
@@ -45,8 +46,9 @@ class BlogPostController extends Controller
     public function create(): View
     {
         return view('admin.blog.form', [
-            'post'   => new BlogPost(),
-            'topics' => BlogPost::TOPICS,
+            'post'     => new BlogPost(),
+            'topics'   => BlogPost::TOPICS,
+            'document' => BlogDocument::emptyDocument(),
         ]);
     }
 
@@ -59,14 +61,15 @@ class BlogPostController extends Controller
     public function store(Request $request): RedirectResponse
     {
         $validated = $this->validatePost($request);
+        $document  = $this->documentFrom($validated['body']);
 
         $post = BlogPost::create([
             'slug'            => BlogPost::uniqueSlugFor($this->slugSource($validated)),
             'title'           => $validated['title'],
             'standfirst'      => $validated['standfirst'],
             'topic'           => $validated['topic'],
-            'body'            => $validated['body'],
-            'reading_minutes' => BlogPost::readingMinutesFor($validated['body']),
+            'body'            => json_encode($document),
+            'reading_minutes' => BlogPost::readingMinutesFor($document),
             // Always a draft to begin with.
             'published_at'    => null,
         ]);
@@ -84,6 +87,9 @@ class BlogPostController extends Controller
         return view('admin.blog.form', [
             'post'   => $post,
             'topics' => BlogPost::TOPICS,
+            // Addresses added, because the editor has to show the pictures
+            // and only their paths are stored.
+            'document' => $post->bodyDocument(),
         ]);
     }
 
@@ -96,6 +102,7 @@ class BlogPostController extends Controller
     public function update(Request $request, BlogPost $post): RedirectResponse
     {
         $validated = $this->validatePost($request);
+        $document  = $this->documentFrom($validated['body']);
 
         // The slug box is allowed to be blank, which means "work one out from
         // the title". Passing the post's own id keeps an unchanged slug as it
@@ -107,8 +114,8 @@ class BlogPostController extends Controller
             'title'           => $validated['title'],
             'standfirst'      => $validated['standfirst'],
             'topic'           => $validated['topic'],
-            'body'            => $validated['body'],
-            'reading_minutes' => BlogPost::readingMinutesFor($validated['body']),
+            'body'            => json_encode($document),
+            'reading_minutes' => BlogPost::readingMinutesFor($document),
         ]);
 
         $message = $post->isPublished()
@@ -189,6 +196,20 @@ class BlogPostController extends Controller
      *
      * @return array<string, string>
      */
+    /**
+     * The document the form sent, rebuilt from only what a post may contain.
+     *
+     * The editor posts its document as JSON in a hidden field. Everything in
+     * it is checked here rather than trusted: the editor runs in a browser,
+     * and a browser is not where a security decision belongs.
+     *
+     * @return array<string, mixed>
+     */
+    private function documentFrom(string $json): array
+    {
+        return BlogDocument::sanitise(json_decode($json, true));
+    }
+
     private function validatePost(Request $request): array
     {
         return $request->validate([

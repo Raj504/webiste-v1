@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\Blog\BlogDocument;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Str;
@@ -12,9 +13,10 @@ use Illuminate\Support\Str;
  * Posts are written by us in the admin area; there is no author column
  * because there is only ever one author, the company.
  *
- * The body is stored as the plain text somebody typed, not as HTML. It is
- * turned into blocks when the API reads it, which means a post can never put
- * markup on the website even if whoever wrote it pastes some in.
+ * The body is stored as the editor's own document, as JSON, not as HTML.
+ * The website builds its own markup from that document, so a post can only
+ * ever produce the handful of tags we decided on - see BlogDocument, which
+ * is what decides that on the way in.
  */
 class BlogPost extends Model
 {
@@ -68,94 +70,46 @@ class BlogPost extends Model
     }
 
     /**
-     * The body, split into the blocks the website renders.
+     * The body as a document the website can render.
      *
-     * The format is deliberately tiny, and the admin form says so next to the
-     * box:
+     * The stored value is the editor's own document, so there is nothing to
+     * parse here beyond reading the JSON. Image addresses are worked out
+     * fresh, because only the path is stored.
      *
-     *   - a line starting with "## " is a heading
-     *   - a line starting with "- " is a list item, and neighbouring ones join
-     *     into a single list
-     *   - anything else is a paragraph, and a blank line starts a new one
-     *
-     * Everything is returned as plain text. Nothing here produces HTML.
-     *
-     * @return array<int, array<string, mixed>>
+     * @return array<string, mixed>
      */
-    public function bodyBlocks(): array
+    public function bodyDocument(): array
     {
-        $blocks = [];
-
-        // Paragraph lines waiting to be joined, and list items waiting to be
-        // closed. Only one of the two is ever filling at a time.
-        $paragraphLines = [];
-        $listItems      = [];
-
-        // Normalise Windows line endings first, so splitting on "\n" is safe.
-        $lines = explode("\n", str_replace("\r\n", "\n", $this->body ?? ''));
-
-        foreach ($lines as $line) {
-            $line = trim($line);
-
-            if ($line === '') {
-                $this->flushParagraph($blocks, $paragraphLines);
-                $this->flushList($blocks, $listItems);
-                continue;
-            }
-
-            if (Str::startsWith($line, '## ')) {
-                $this->flushParagraph($blocks, $paragraphLines);
-                $this->flushList($blocks, $listItems);
-
-                $blocks[] = ['type' => 'h2', 'content' => $this->inlineRuns(trim(substr($line, 3)))];
-                continue;
-            }
-
-            if (Str::startsWith($line, '- ')) {
-                $this->flushParagraph($blocks, $paragraphLines);
-
-                $listItems[] = trim(substr($line, 2));
-                continue;
-            }
-
-            // An ordinary line of a paragraph.
-            $this->flushList($blocks, $listItems);
-            $paragraphLines[] = $line;
-        }
-
-        // Whatever was still open when the text ran out.
-        $this->flushParagraph($blocks, $paragraphLines);
-        $this->flushList($blocks, $listItems);
-
-        return $blocks;
+        return BlogDocument::withImageUrls($this->bodyStored());
     }
 
     /**
-     * How many minutes the given body takes to read, at least 1.
+     * The document exactly as it is stored, images still as bare paths.
      *
-     * Static because the controller calls it before the model is saved, to
-     * work out what to store.
+     * @return array<string, mixed>
      */
-    public static function readingMinutesFor(string $body): int
+    public function bodyStored(): array
     {
-        // Drop the markers so none of them is counted as a word. A link
-        // becomes the words a reader actually sees, not its address.
-        $plain = preg_replace('/\[([^\]]+)\]\([^)\s]+\)/u', '$1', $body);
-        $plain = str_replace(['## ', '- ', '***', '**', '*'], '', $plain ?? '');
+        $decoded = json_decode($this->body ?? '', true);
 
-        $words = str_word_count(strip_tags($plain));
-
-        $minutes = (int) ceil($words / self::WORDS_PER_MINUTE);
-
-        return max($minutes, 1);
+        // A row written before this format existed, or one somebody edited by
+        // hand, must not take a page down.
+        return is_array($decoded) ? $decoded : BlogDocument::emptyDocument();
     }
 
     /**
-     * A slug for the given title that no other post is using.
+     * Whole minutes to read a post, worked out from its words.
      *
-     * Adds -2, -3 and so on until it finds a free one. $ignoreId lets an edit
-     * keep its own slug instead of bumping it every time the post is saved.
+     * @param array<string, mixed> $document
      */
+    public static function readingMinutesFor(array $document): int
+    {
+        $words = str_word_count(BlogDocument::plainText($document));
+
+        // Even a one-line post is "1 min", never "0 min".
+        return max((int) ceil($words / self::WORDS_PER_MINUTE), 1);
+    }
+
     public static function uniqueSlugFor(string $text, ?int $ignoreId = null): string
     {
         $base = Str::slug($text);
@@ -177,137 +131,9 @@ class BlogPost extends Model
 
     // ── Private ───────────────────────────────────────────────────────────────
 
-    /**
-     * Splits a line of writing into runs: the pieces of it that are styled
-     * differently from each other.
-     *
-     * A run is a plain array:
-     *
-     *     ['text' => 'hello']
-     *     ['text' => 'hello', 'bold' => true]
-     *     ['text' => 'our pricing', 'href' => 'https://...']
-     *
-     * Three markers are understood, and nothing else:
-     *
-     *     **bold**   *italic*   [the words](https://the-address)
-     *
-     * A link whose address is not http, https or mailto is left alone as
-     * ordinary text — "javascript:" and friends must never reach an href.
-     * Marks inside a link's words are kept, and every run the link produces
-     * carries the same address.
-     *
-     * This stays plain text throughout. It never builds HTML, which is what
-     * lets the website render a post without trusting it.
-     *
-     * @return array<int, array<string, mixed>>
-     */
-    private function inlineRuns(string $text, ?string $href = null): array
-    {
-        $runs = [];
 
-        // Bold first, so "**x**" is not read as an empty italic. Links are
-        // only looked for at the top level: a link inside a link is not a
-        // thing, and allowing it would let one address hide another.
-        // Bold-and-italic first, then bold, then italic: "***x***" has to be
-        // read whole, or the bold rule would take "**" and leave a stray "*".
-        $pattern = $href === null
-            ? '/\*\*\*(.+?)\*\*\*|\*\*(.+?)\*\*|\*(.+?)\*|\[([^\]]+)\]\(([^)\s]+)\)/u'
-            : '/\*\*\*(.+?)\*\*\*|\*\*(.+?)\*\*|\*(.+?)\*/u';
 
-        $offset = 0;
 
-        while (preg_match($pattern, $text, $matches, PREG_OFFSET_CAPTURE, $offset)) {
-            $wholeStart = $matches[0][1];
-
-            // Whatever sat between the last marker and this one.
-            if ($wholeStart > $offset) {
-                $runs[] = $this->run(substr($text, $offset, $wholeStart - $offset), $href);
-            }
-
-            if ($this->matched($matches, 1)) {
-                $runs[] = $this->run($matches[1][0], $href, true, true);
-            } elseif ($this->matched($matches, 2)) {
-                $runs[] = $this->run($matches[2][0], $href, true, false);
-            } elseif ($this->matched($matches, 3)) {
-                $runs[] = $this->run($matches[3][0], $href, false, true);
-            } else {
-                // A link. The words inside it may be bold or italic, so they
-                // go through this same method, carrying the address down.
-                $address = $matches[5][0];
-
-                if ($this->addressIsSafe($address)) {
-                    foreach ($this->inlineRuns($matches[4][0], $address) as $inner) {
-                        $runs[] = $inner;
-                    }
-                } else {
-                    // Not an address we will link to, so it is just writing.
-                    $runs[] = $this->run($matches[0][0], $href);
-                }
-            }
-
-            $offset = $wholeStart + strlen($matches[0][0]);
-        }
-
-        // Whatever is left after the last marker.
-        if ($offset < strlen($text)) {
-            $runs[] = $this->run(substr($text, $offset), $href);
-        }
-
-        // An empty line still has to be something.
-        if (empty($runs)) {
-            $runs[] = ['text' => ''];
-        }
-
-        return $runs;
-    }
-
-    /**
-     * True when the given group took part in the match. An unmatched group
-     * is reported at offset -1.
-     *
-     * @param array<int, array{0: string, 1: int}> $matches
-     */
-    private function matched(array $matches, int $group): bool
-    {
-        return isset($matches[$group]) && $matches[$group][1] !== -1;
-    }
-
-    /**
-     * One run, with only the keys it actually needs.
-     *
-     * @return array<string, mixed>
-     */
-    private function run(string $text, ?string $href, bool $bold = false, bool $italic = false): array
-    {
-        $run = ['text' => $text];
-
-        if ($bold) {
-            $run['bold'] = true;
-        }
-
-        if ($italic) {
-            $run['italic'] = true;
-        }
-
-        if ($href !== null) {
-            $run['href'] = $href;
-        }
-
-        return $run;
-    }
-
-    /**
-     * Whether an address is one we are willing to put in a link.
-     *
-     * Anything else — "javascript:", "data:", a bare word — is refused and
-     * the whole link is kept as writing instead.
-     */
-    private function addressIsSafe(string $address): bool
-    {
-        $lower = strtolower($address);
-
-        return Str::startsWith($lower, ['https://', 'http://', 'mailto:']);
-    }
 
     private static function slugTaken(string $slug, ?int $ignoreId): bool
     {
@@ -320,43 +146,5 @@ class BlogPost extends Model
         return $query->exists();
     }
 
-    /**
-     * Turns the paragraph lines collected so far into one block and empties
-     * them. Does nothing when there are none.
-     *
-     * @param array<int, array<string, mixed>> $blocks
-     * @param array<int, string>               $paragraphLines
-     */
-    private function flushParagraph(array &$blocks, array &$paragraphLines): void
-    {
-        if (empty($paragraphLines)) {
-            return;
-        }
 
-        $blocks[] = ['type' => 'p', 'content' => $this->inlineRuns(implode(' ', $paragraphLines))];
-
-        $paragraphLines = [];
-    }
-
-    /**
-     * Same for list items.
-     *
-     * @param array<int, array<string, mixed>> $blocks
-     * @param array<int, string>               $listItems
-     */
-    private function flushList(array &$blocks, array &$listItems): void
-    {
-        if (empty($listItems)) {
-            return;
-        }
-
-        $items = [];
-        foreach ($listItems as $item) {
-            $items[] = $this->inlineRuns($item);
-        }
-
-        $blocks[] = ['type' => 'ul', 'items' => $items];
-
-        $listItems = [];
-    }
 }

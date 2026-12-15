@@ -51,7 +51,7 @@ class BlogPostController extends Controller
     /**
      * GET /api/blog-posts/{slug}
      *
-     * One post, with its body already split into the blocks the website
+     * One post, with its body as the document the website
      * renders, plus a couple of others to read next.
      *
      * An unknown or unpublished slug gets a 404 rather than an empty post, so
@@ -86,7 +86,7 @@ class BlogPostController extends Controller
             'post' => $this->summary($post) + [
                 // Blocks, not HTML. Whatever was typed in the admin form is
                 // plain text here, so a post can never put markup on the page.
-                'body' => $post->bodyBlocks(),
+                'body' => $post->bodyDocument(),
             ],
             'related' => $relatedList,
         ]);

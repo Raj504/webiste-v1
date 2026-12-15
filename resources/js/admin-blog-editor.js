@@ -1,175 +1,31 @@
 /**
- * The writing box on the admin blog form.
+ * The writing box in the admin panel.
  *
- * TipTap gives the person writing a normal editor: a heading looks like a
- * heading while they type it, instead of a line beginning "## ".
+ * TipTap edits the post, and the post is stored as TipTap's own document, as
+ * JSON, in the hidden <textarea name="body">. Nothing is converted on the way
+ * in or out, so there is no format here that could lose somebody's writing.
  *
- * What is SAVED, though, is still the same plain text it always was. The
- * editor's document is turned back into that text on submit, and the stored
- * text is turned into a document when the page loads. Nothing about the
- * database column, the API, or the website changes, and no HTML is ever
- * stored — App\Models\BlogPost::bodyBlocks() still has the last word on how a
- * post is split up.
- *
- * That is also why the editor is cut down to the three things the format can
- * hold: a paragraph, a level-2 heading and a bulleted list. Bold, italic,
- * links, quotes and numbered lists are switched off on purpose. Offering a
- * button whose formatting is thrown away on save is worse than not having it.
- * They can come back when the website can render them.
+ * Nothing stored is ever HTML. The website builds its own markup from the
+ * document, and the server rebuilds the document from an allowlist on save
+ * (see App\Services\Blog\BlogDocument), so what this file allows is a
+ * convenience, not the security boundary. This script runs in a browser and
+ * a browser can be bypassed with one curl command.
  *
  * Built with: npm run build:admin-editor
- * The built file is committed, because the deploy runs composer only — it
- * never runs npm, so an unbuilt bundle would simply be missing on the server.
  */
 
 import { Editor } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
 import { Placeholder } from '@tiptap/extensions';
+import Highlight from '@tiptap/extension-highlight';
+import Image from '@tiptap/extension-image';
+import Subscript from '@tiptap/extension-subscript';
+import Superscript from '@tiptap/extension-superscript';
+import TextAlign from '@tiptap/extension-text-align';
 
-// Same figure as BlogPost::WORDS_PER_MINUTE.
 const WORDS_PER_MINUTE = 200;
 
-/**
- * Whether a node carries the given mark.
- */
-function hasMark(node, name) {
-    return (node.marks || []).some((mark) => mark.type === name);
-}
-
-/**
- * The address on a node's link mark, or null when it has none.
- */
-function linkHref(node) {
-    const mark = (node.marks || []).find((item) => item.type === 'link');
-
-    return mark && mark.attrs ? mark.attrs.href || null : null;
-}
-
-/**
- * One piece of text with its bold and italic markers around it. The link is
- * not added here — see inlineText() for why.
- */
-function markedText(node) {
-    const text = node.text || '';
-
-    if (text === '') {
-        return '';
-    }
-
-    const bold = hasMark(node, 'bold');
-    const italic = hasMark(node, 'italic');
-
-    if (bold && italic) {
-        return '***' + text + '***';
-    }
-
-    if (bold) {
-        return '**' + text + '**';
-    }
-
-    if (italic) {
-        return '*' + text + '*';
-    }
-
-    return text;
-}
-
-/**
- * A row of inline nodes, written back out as text.
- *
- * Neighbours that share one address are gathered into a single link first.
- * Without that, linking a sentence that already has a bold word in it would
- * write the address out once per piece — correct, but three times the text
- * for no reason.
- *
- * The marks end up inside the link, which is the order the reading end in
- * BlogPost::inlineRuns() expects: [**like this**](https://...).
- */
-function inlineText(nodes) {
-    let out = '';
-    let index = 0;
-
-    while (index < nodes.length) {
-        const node = nodes[index];
-        const href = node.type === 'text' ? linkHref(node) : null;
-
-        if (href === null) {
-            out += textOf(node);
-            index += 1;
-            continue;
-        }
-
-        let inner = '';
-        while (
-            index < nodes.length
-            && nodes[index].type === 'text'
-            && linkHref(nodes[index]) === href
-        ) {
-            inner += markedText(nodes[index]);
-            index += 1;
-        }
-
-        out += '[' + inner + '](' + href + ')';
-    }
-
-    return out;
-}
-
-/**
- * All the text inside a node, with its markers, headings and list items
- * included.
- */
-function textOf(node) {
-    if (!node) {
-        return '';
-    }
-
-    if (node.type === 'text') {
-        return markedText(node);
-    }
-
-    if (!node.content) {
-        return '';
-    }
-
-    return inlineText(node.content);
-}
-
-/**
- * The editor's document, written back out as the plain text we store.
- *
- * This is the half that has to agree with BlogPost::bodyBlocks(). If you
- * change the stored format, change it in app/Models/BlogPost.php too.
- */
-export function docToText(doc) {
-    const parts = [];
-
-    for (const node of doc.content || []) {
-        if (node.type === 'heading') {
-            parts.push('## ' + textOf(node).trim());
-            continue;
-        }
-
-        if (node.type === 'bulletList') {
-            const lines = (node.content || [])
-                .map((item) => '- ' + textOf(item).trim())
-                .filter((line) => line !== '- ');
-
-            parts.push(lines.join('\n'));
-            continue;
-        }
-
-        parts.push(textOf(node).trim());
-    }
-
-    // A blank line between blocks is what separates them in the stored format.
-    return parts.filter((part) => part !== '').join('\n\n');
-}
-
-/**
- * Addresses we are willing to turn into a link. Anything else is left as
- * writing, the same refusal BlogPost::addressIsSafe() makes.
- */
+/** Addresses we are willing to turn into a link. */
 const SAFE_SCHEMES = ['https://', 'http://', 'mailto:'];
 
 function addressIsSafe(address) {
@@ -179,243 +35,125 @@ function addressIsSafe(address) {
 }
 
 /**
- * One line of stored text, read into the editor's text nodes and their marks.
+ * An image in a post.
  *
- * This is the mirror of BlogPost::inlineRuns(). Bold-and-italic is looked for
- * before bold, and bold before italic, for the same reason: "***x***" has to
- * be read whole or the bold rule takes "**" and leaves a stray "*".
+ * Only the path is stored, never a full address, so the pictures can be
+ * moved to another disk later without rewriting a single post. `src` is
+ * filled in by the server when the post is loaded and thrown away again when
+ * it is saved; `path` is the part that lasts.
  */
-function inlineNodes(text, href) {
-    const nodes = [];
+const PostImage = Image.extend({
+    addAttributes() {
+        return {
+            ...this.parent?.(),
+            path: {
+                default: null,
+                renderHTML: () => ({}),
+            },
+        };
+    },
+});
 
-    function push(value, bold, italic) {
-        if (value === '') {
-            return;
-        }
-
-        const marks = [];
-        if (bold) {
-            marks.push({ type: 'bold' });
-        }
-        if (italic) {
-            marks.push({ type: 'italic' });
-        }
-        if (href) {
-            marks.push({ type: 'link', attrs: { href: href } });
-        }
-
-        const node = { type: 'text', text: value };
-        if (marks.length > 0) {
-            node.marks = marks;
-        }
-
-        nodes.push(node);
+/** All the words in a document, for the reading-time counter. */
+function wordsIn(node) {
+    if (!node) {
+        return [];
     }
 
-    // A link inside a link is not a thing, so it is only looked for at the
-    // top level.
-    const pattern = href
-        ? /\*\*\*(.+?)\*\*\*|\*\*(.+?)\*\*|\*(.+?)\*/g
-        : /\*\*\*(.+?)\*\*\*|\*\*(.+?)\*\*|\*(.+?)\*|\[([^\]]+)\]\(([^)\s]+)\)/g;
-
-    let offset = 0;
-    let match;
-
-    while ((match = pattern.exec(text)) !== null) {
-        if (match.index > offset) {
-            push(text.slice(offset, match.index), false, false);
-        }
-
-        if (match[1] !== undefined) {
-            push(match[1], true, true);
-        } else if (match[2] !== undefined) {
-            push(match[2], true, false);
-        } else if (match[3] !== undefined) {
-            push(match[3], false, true);
-        } else if (addressIsSafe(match[5])) {
-            for (const inner of inlineNodes(match[4], match[5])) {
-                nodes.push(inner);
-            }
-        } else {
-            // Not an address we will link to, so it stays as writing.
-            push(match[0], false, false);
-        }
-
-        offset = match.index + match[0].length;
+    if (typeof node.text === 'string') {
+        return [node.text];
     }
 
-    if (offset < text.length) {
-        push(text.slice(offset), false, false);
+    if (!Array.isArray(node.content)) {
+        return [];
     }
 
-    return nodes;
+    return node.content.flatMap(wordsIn);
 }
 
-/**
- * The stored text, read into a document the editor can show.
- */
-export function textToDoc(text) {
-    const content = [];
+function readingMinutes(document) {
+    const words = wordsIn(document).join(' ').trim();
+    const count = words === '' ? 0 : words.split(/\s+/).length;
 
-    let paragraph = [];
-    let items = [];
-
-    function paragraphNode(value) {
-        const inline = inlineNodes(value, null);
-
-        // A paragraph with no text nodes at all is how an empty one is
-        // written; a text node holding an empty string is not allowed.
-        return inline.length === 0
-            ? { type: 'paragraph' }
-            : { type: 'paragraph', content: inline };
-    }
-
-    function flushParagraph() {
-        if (paragraph.length > 0) {
-            content.push(paragraphNode(paragraph.join(' ')));
-            paragraph = [];
-        }
-    }
-
-    function flushList() {
-        if (items.length > 0) {
-            content.push({
-                type: 'bulletList',
-                content: items.map((item) => ({
-                    type: 'listItem',
-                    content: [paragraphNode(item)],
-                })),
-            });
-            items = [];
-        }
-    }
-
-    const lines = (text || '').replace(/\r\n/g, '\n').split('\n');
-
-    for (const raw of lines) {
-        const line = raw.trim();
-
-        if (line === '') {
-            flushParagraph();
-            flushList();
-            continue;
-        }
-
-        if (line.startsWith('## ')) {
-            flushParagraph();
-            flushList();
-            content.push({
-                type: 'heading',
-                attrs: { level: 2 },
-                content: inlineNodes(line.slice(3).trim(), null),
-            });
-            continue;
-        }
-
-        if (line.startsWith('- ')) {
-            flushParagraph();
-            items.push(line.slice(2).trim());
-            continue;
-        }
-
-        flushList();
-        paragraph.push(line);
-    }
-
-    flushParagraph();
-    flushList();
-
-    // ProseMirror will not accept a document with nothing in it.
-    if (content.length === 0) {
-        content.push({ type: 'paragraph' });
-    }
-
-    return { type: 'doc', content };
+    return Math.max(Math.ceil(count / WORDS_PER_MINUTE), 1);
 }
 
-/**
- * Reading time, rounded up, at least a minute. Same sum as
- * BlogPost::readingMinutesFor(), which is what actually gets stored.
- */
-function readingMinutes(text) {
-    const words = text
-        .replace(/## /g, '')
-        .replace(/- /g, '')
-        .split(/\s+/)
-        .filter((word) => word !== '').length;
+export function start() {
+    const surface = window.document.getElementById('body-editor');
+    const textarea = window.document.getElementById('body');
 
-    return Math.max(Math.ceil(words / WORDS_PER_MINUTE), 1);
-}
-
-function start() {
-    const textarea = document.getElementById('body');
-    const mount = document.getElementById('body-editor');
-    const counter = document.getElementById('body-count');
-
-    if (textarea === null || mount === null) {
+    // Not the post form. Nothing to do.
+    if (!surface || !textarea) {
         return;
     }
 
+    const form = textarea.form;
+    const count = window.document.getElementById('body-count');
+    const buttons = Array.from(window.document.querySelectorAll('.editor__btn'));
+    const picker = window.document.getElementById('body-image');
+
+    let startingDocument;
+
+    try {
+        startingDocument = JSON.parse(textarea.value);
+    } catch (error) {
+        // A row saved before this format existed, or one edited by hand. An
+        // empty box is better than a page that will not load.
+        startingDocument = { type: 'doc', content: [{ type: 'paragraph' }] };
+    }
+
     const editor = new Editor({
-        element: mount,
+        element: surface,
+        content: startingDocument,
         extensions: [
             StarterKit.configure({
-                // Kept: paragraph, heading, bulletList, listItem, text.
-                heading: { levels: [2] },
+                heading: { levels: [2, 3] },
 
-                // Only these three schemes become a link. The server refuses
-                // anything else again when it reads the text back, and
-                // openOnClick keeps a click in the admin from following one.
+                // Switched off: there is nowhere to store these and nothing
+                // on the website to render them, so a button for them would
+                // quietly drop the writing on save.
+                codeBlock: false,
+                horizontalRule: false,
+
                 link: {
                     openOnClick: false,
                     autolink: false,
                     protocols: ['http', 'https', 'mailto'],
                 },
-
-                // Still switched off: the stored format has nowhere to put
-                // any of these, so a button for them would quietly lose the
-                // writing.
-                strike: false,
-                underline: false,
-                code: false,
-                codeBlock: false,
-                blockquote: false,
-                horizontalRule: false,
-                orderedList: false,
-                // A soft break inside a paragraph would be flattened to a
-                // space on save, so it is off as well.
-                hardBreak: false,
             }),
-
-            // An empty box with no prompt in it looks broken rather than
-            // empty. The text lives here; the stylesheet reads it off the
-            // data attribute, so it is written in one place only.
             Placeholder.configure({ placeholder: 'Write the post here.' }),
+            Highlight,
+            Superscript,
+            Subscript,
+            TextAlign.configure({ types: ['heading', 'paragraph'] }),
+            PostImage.configure({ inline: false }),
         ],
-        content: textToDoc(textarea.value),
-        onUpdate: refreshCount,
+        onUpdate: refresh,
         onSelectionUpdate: refreshButtons,
-        onTransaction: refreshButtons,
+        onCreate: refresh,
     });
 
-    function currentText() {
-        return docToText(editor.getJSON());
-    }
-
-    function refreshCount() {
-        if (counter !== null) {
-            counter.textContent = readingMinutes(currentText()) + ' min read';
-        }
-    }
-
-    const buttons = Array.from(document.querySelectorAll('.editor__btn'));
-
     /**
-     * Whether the cursor is currently sitting in the thing a button makes.
+     * Whether the cursor is sitting in the thing a button makes.
+     *
+     * The name on the button is the editor's own name for it, apart from the
+     * handful below that need an argument.
      */
     function isOn(name) {
-        if (name === 'heading') {
+        if (name === 'heading2') {
             return editor.isActive('heading', { level: 2 });
+        }
+
+        if (name === 'heading3') {
+            return editor.isActive('heading', { level: 3 });
+        }
+
+        if (name.startsWith('align')) {
+            return editor.isActive({ textAlign: name.slice(5).toLowerCase() });
+        }
+
+        if (name === 'undo' || name === 'redo' || name === 'image') {
+            return false;
         }
 
         return editor.isActive(name);
@@ -423,10 +161,20 @@ function start() {
 
     function refreshButtons() {
         for (const button of buttons) {
-            const on = isOn(button.dataset.block);
+            const on = isOn(button.dataset.action);
 
             button.classList.toggle('is-active', on);
             button.setAttribute('aria-pressed', on ? 'true' : 'false');
+        }
+    }
+
+    function refresh() {
+        refreshButtons();
+
+        if (count) {
+            const minutes = readingMinutes(editor.getJSON());
+
+            count.textContent = minutes + ' min read';
         }
     }
 
@@ -434,8 +182,8 @@ function start() {
      * Puts a link on the selected words, or takes one off.
      *
      * window.prompt is not pretty, but this is an internal page used by one
-     * person, and a prompt needs no markup, no styling and nothing to go
-     * wrong. Leaving the box empty removes the link.
+     * person, and a prompt needs no markup and nothing to go wrong. Leaving
+     * the box empty removes the link.
      */
     function editLink() {
         const existing = editor.getAttributes('link').href || '';
@@ -461,45 +209,105 @@ function start() {
         editor.chain().focus().extendMarkRange('link').setLink({ href: address }).run();
     }
 
+    /**
+     * Sends the chosen file to the admin panel and drops the picture in where
+     * the cursor is. The post keeps the path; the address is only for showing
+     * it here and now.
+     */
+    async function uploadPicture(file) {
+        const body = new FormData();
+
+        body.append('image', file);
+        body.append('_token', form.querySelector('input[name="_token"]').value);
+
+        let response;
+
+        try {
+            response = await window.fetch(picker.dataset.endpoint, {
+                method: 'POST',
+                body: body,
+                credentials: 'same-origin',
+            });
+        } catch (error) {
+            window.alert('Could not reach the server. Please try again.');
+            return;
+        }
+
+        if (!response.ok) {
+            const problem = await response.json().catch(() => ({}));
+
+            window.alert(problem.message || 'Could not upload that picture.');
+            return;
+        }
+
+        const saved = await response.json();
+        const alt = (window.prompt('Describe the picture, for readers who cannot see it:', '') || '').trim();
+
+        // The path goes in with the rest of the attributes, not afterwards:
+        // updateAttributes works on whatever the cursor is on, and after an
+        // image is inserted that is not reliably the image. Without the path
+        // the server drops the picture on save and it quietly disappears.
+        editor.chain().focus().setImage({
+            src: saved.url,
+            alt: alt,
+            path: saved.path,
+        }).run();
+    }
+
     for (const button of buttons) {
         button.addEventListener('click', () => {
-            const what = button.dataset.block;
+            const chain = editor.chain().focus();
 
-            if (what === 'heading') {
-                editor.chain().focus().toggleHeading({ level: 2 }).run();
-            } else if (what === 'bulletList') {
-                editor.chain().focus().toggleBulletList().run();
-            } else if (what === 'bold') {
-                editor.chain().focus().toggleBold().run();
-            } else if (what === 'italic') {
-                editor.chain().focus().toggleItalic().run();
-            } else if (what === 'link') {
-                editLink();
+            switch (button.dataset.action) {
+                case 'undo':          chain.undo().run(); break;
+                case 'redo':          chain.redo().run(); break;
+                case 'heading2':      chain.toggleHeading({ level: 2 }).run(); break;
+                case 'heading3':      chain.toggleHeading({ level: 3 }).run(); break;
+                case 'bulletList':    chain.toggleBulletList().run(); break;
+                case 'orderedList':   chain.toggleOrderedList().run(); break;
+                case 'sinkListItem':  chain.sinkListItem('listItem').run(); break;
+                case 'liftListItem':  chain.liftListItem('listItem').run(); break;
+                case 'blockquote':    chain.toggleBlockquote().run(); break;
+                case 'bold':          chain.toggleBold().run(); break;
+                case 'italic':        chain.toggleItalic().run(); break;
+                case 'strike':        chain.toggleStrike().run(); break;
+                case 'code':          chain.toggleCode().run(); break;
+                case 'underline':     chain.toggleUnderline().run(); break;
+                case 'highlight':     chain.toggleHighlight().run(); break;
+                case 'superscript':   chain.toggleSuperscript().run(); break;
+                case 'subscript':     chain.toggleSubscript().run(); break;
+                case 'alignLeft':     chain.setTextAlign('left').run(); break;
+                case 'alignCenter':   chain.setTextAlign('center').run(); break;
+                case 'alignRight':    chain.setTextAlign('right').run(); break;
+                case 'alignJustify':  chain.setTextAlign('justify').run(); break;
+                case 'link':          editLink(); break;
+                case 'image':         picker.click(); break;
             }
         });
     }
 
-    // The textarea is still the field that gets posted. It is hidden rather
-    // than removed, so if this script ever fails to load the form is a plain
-    // textarea again and the post can still be written.
-    textarea.style.display = 'none';
-    // A hidden field that is `required` makes Chrome refuse to submit the form
-    // and report a control it cannot focus. The server validates this anyway.
-    textarea.removeAttribute('required');
+    if (picker) {
+        picker.addEventListener('change', () => {
+            const file = picker.files[0];
 
-    const form = textarea.form;
-    if (form !== null) {
-        form.addEventListener('submit', () => {
-            textarea.value = currentText();
+            if (file) {
+                uploadPicture(file);
+            }
+
+            // Cleared, so picking the same file twice in a row still fires.
+            picker.value = '';
         });
     }
 
-    refreshCount();
-    refreshButtons();
+    // The textarea is the field that actually posts. It is filled from the
+    // editor at the last moment, so if this script ever fails to load the
+    // form still submits whatever was already stored.
+    form.addEventListener('submit', () => {
+        textarea.value = JSON.stringify(editor.getJSON());
+    });
+
+    textarea.style.display = 'none';
+    textarea.removeAttribute('required');
 }
 
-if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', start);
-} else {
-    start();
-}
+start();

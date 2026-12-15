@@ -623,6 +623,7 @@ textarea.field__input {
    ───────────────────────────────────────────────────────────────────── */
 
 .editor__bar {
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -741,9 +742,65 @@ textarea.field__input {
   background: var(--border-1);
 }
 
-/* The two buttons say what they do by how they are set. */
+/* Buttons that say what they do by how they are set. */
 .editor__btn--bold { font-weight: 700; }
 .editor__btn--italic { font-style: italic; }
+.editor__btn--strike { text-decoration: line-through; }
+.editor__btn--underline { text-decoration: underline; }
+.editor__btn--code { font-family: ui-monospace, Menlo, Consolas, monospace; }
+/* A coloured rule under the letter, so the button is not mistaken for one
+   that is already pressed - that is what .is-active looks like. */
+.editor__btn--highlight {
+  text-decoration: underline;
+  text-decoration-color: #d9c348;
+  text-decoration-thickness: 3px;
+  text-underline-offset: 2px;
+}
+
+/* Opened by the toolbar button, never shown on its own. */
+.editor__file { display: none; }
+
+/* The rest of what a post can hold, inside the editor. */
+.editor__surface .tiptap h3 {
+  font-size: 15px;
+  font-weight: 700;
+  margin: 16px 0 6px;
+}
+.editor__surface .tiptap ol {
+  list-style: decimal;
+  padding-left: 22px;
+  margin: 0 0 10px;
+}
+.editor__surface .tiptap blockquote {
+  border-left: 2px solid var(--brand);
+  padding-left: 12px;
+  margin: 0 0 10px;
+  color: var(--text-secondary);
+}
+.editor__surface .tiptap code {
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+  font-size: 0.9em;
+  background: rgba(255, 255, 255, .08);
+  padding: 1px 4px;
+  border-radius: 3px;
+}
+.editor__surface .tiptap mark {
+  background: #4a4420;
+  color: inherit;
+  padding: 0 2px;
+}
+.editor__surface .tiptap img {
+  max-width: 100%;
+  height: auto;
+  display: block;
+  margin: 12px 0;
+  border-radius: var(--r-sm);
+}
+/* The picture the cursor is on, so it is clear what a delete would remove. */
+.editor__surface .tiptap img.ProseMirror-selectednode {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
 
 /* Links inside the editor, so they can be told apart while writing. */
 .editor__surface .tiptap a {
