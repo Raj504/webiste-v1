@@ -88,36 +88,35 @@
                         <label class="field__label" for="body">The writing</label>
 
                         {{--
-                            The buttons only add or remove the "## " and "- " that the
-                            format already uses, so what is typed and what is stored stay
-                            the same plain text. There is no rich-text editor here on
-                            purpose: one would produce HTML, and the website renders
-                            blocks, not markup.
+                            A TipTap editor, cut down to the three things the stored format
+                            can hold: a paragraph, a heading and a bulleted list. What gets
+                            saved is still the same plain text as before — the script turns
+                            the editor's document back into it on submit — so the database,
+                            the API and the website are untouched and no HTML is stored.
+
+                            The textarea below is the field that actually posts. The script
+                            hides it once the editor is up; if the script fails to load it
+                            stays visible and the form still works.
                         --}}
                         <div class="editor">
                             <div class="editor__bar">
-                                <button type="button" class="editor__btn" data-prefix="## ">Heading</button>
-                                <button type="button" class="editor__btn" data-prefix="- ">Bullet</button>
+                                <button type="button" class="editor__btn" data-block="heading"
+                                        aria-pressed="false">Heading</button>
+                                <button type="button" class="editor__btn" data-block="bulletList"
+                                        aria-pressed="false">Bullet list</button>
                                 <span class="editor__count" id="body-count"></span>
                             </div>
+
+                            <div class="editor__surface" id="body-editor"></div>
 
                             <textarea class="field__input field__input--code editor__area" id="body" name="body"
                                       rows="18" required>{{ old('body', $post->body) }}</textarea>
                         </div>
 
                         <span class="field__hint">
-                            Blank line between paragraphs. A line starting with <strong>##&nbsp;</strong> is a
-                            heading, a line starting with <strong>-&nbsp;</strong> is a bullet. Nothing else is
-                            read as formatting, and any HTML you paste is shown as plain text rather than used.
-                        </span>
-                    </div>
-
-                    <div class="field">
-                        <label class="field__label">How it will read</label>
-                        <div class="post-preview" id="body-preview"></div>
-                        <span class="field__hint">
-                            Updates as you type. The website sets this in a serif face at a larger size;
-                            what matters here is which lines became headings and bullets.
+                            A heading, a bulleted list and ordinary paragraphs. Bold, italics and links
+                            are not offered because the website has no way to show them yet, and a button
+                            whose formatting is dropped on save would be worse than none.
                         </span>
                     </div>
 
@@ -185,205 +184,6 @@
 
     </div>
 
-    {{--
-        The writing box: two buttons and a live preview.
-
-        The parsing below is a copy of BlogPost::bodyBlocks() in
-        app/Models/BlogPost.php. The server is what actually decides how a post
-        is split up; this is only the picture of it. If you change the format in
-        one place, change it in the other.
-
-        Every piece of text goes in with textContent, never innerHTML. That is
-        not a detail: it is the same promise the stored format makes, so a post
-        with a script tag in it looks like text here as well as on the website.
-    --}}
-    <script>
-        (function () {
-            var textarea = document.getElementById('body');
-            var preview  = document.getElementById('body-preview');
-            var counter  = document.getElementById('body-count');
-
-            if (textarea === null) {
-                return;
-            }
-
-            // Same figure as BlogPost::WORDS_PER_MINUTE.
-            var WORDS_PER_MINUTE = 200;
-
-            /**
-             * Splits the written text into blocks: {type:'p'|'h2'|'ul', ...}.
-             */
-            function toBlocks(text) {
-                var blocks    = [];
-                var paragraph = [];
-                var items     = [];
-
-                function flushParagraph() {
-                    if (paragraph.length > 0) {
-                        blocks.push({ type: 'p', text: paragraph.join(' ') });
-                        paragraph = [];
-                    }
-                }
-
-                function flushList() {
-                    if (items.length > 0) {
-                        blocks.push({ type: 'ul', items: items });
-                        items = [];
-                    }
-                }
-
-                var lines = text.replace(/\r\n/g, '\n').split('\n');
-
-                for (var i = 0; i < lines.length; i++) {
-                    var line = lines[i].trim();
-
-                    if (line === '') {
-                        flushParagraph();
-                        flushList();
-                        continue;
-                    }
-
-                    if (line.indexOf('## ') === 0) {
-                        flushParagraph();
-                        flushList();
-                        blocks.push({ type: 'h2', text: line.slice(3).trim() });
-                        continue;
-                    }
-
-                    if (line.indexOf('- ') === 0) {
-                        flushParagraph();
-                        items.push(line.slice(2).trim());
-                        continue;
-                    }
-
-                    flushList();
-                    paragraph.push(line);
-                }
-
-                flushParagraph();
-                flushList();
-
-                return blocks;
-            }
-
-            /**
-             * How long the text takes to read, at least a minute. Same sum as
-             * BlogPost::readingMinutesFor().
-             */
-            function readingMinutes(text) {
-                var words = text.replace(/## /g, '').replace(/- /g, '')
-                    .split(/\s+/).filter(function (word) { return word !== ''; }).length;
-
-                return Math.max(Math.ceil(words / WORDS_PER_MINUTE), 1);
-            }
-
-            function redraw() {
-                var text   = textarea.value;
-                var blocks = toBlocks(text);
-
-                if (counter !== null) {
-                    counter.textContent = readingMinutes(text) + ' min read';
-                }
-
-                if (preview === null) {
-                    return;
-                }
-
-                preview.textContent = '';
-
-                if (blocks.length === 0) {
-                    var empty = document.createElement('p');
-                    empty.className = 'post-preview__empty';
-                    empty.textContent = 'Nothing written yet.';
-                    preview.appendChild(empty);
-                    return;
-                }
-
-                for (var i = 0; i < blocks.length; i++) {
-                    var block = blocks[i];
-
-                    if (block.type === 'h2') {
-                        var heading = document.createElement('div');
-                        heading.className = 'post-preview__h2';
-                        heading.textContent = block.text;
-                        preview.appendChild(heading);
-                        continue;
-                    }
-
-                    if (block.type === 'ul') {
-                        var list = document.createElement('ul');
-                        for (var j = 0; j < block.items.length; j++) {
-                            var item = document.createElement('li');
-                            item.textContent = block.items[j];
-                            list.appendChild(item);
-                        }
-                        preview.appendChild(list);
-                        continue;
-                    }
-
-                    var para = document.createElement('p');
-                    para.textContent = block.text;
-                    preview.appendChild(para);
-                }
-            }
-
-            /**
-             * Puts the given prefix on every line the cursor or selection
-             * touches, or takes it off when all of them already have it.
-             */
-            function togglePrefix(prefix) {
-                var value = textarea.value;
-                var from  = textarea.selectionStart;
-                var to    = textarea.selectionEnd;
-
-                // Widen the selection out to whole lines.
-                var lineStart = value.lastIndexOf('\n', from - 1) + 1;
-                var lineEnd   = value.indexOf('\n', to);
-                if (lineEnd === -1) {
-                    lineEnd = value.length;
-                }
-
-                var lines = value.slice(lineStart, lineEnd).split('\n');
-
-                var allHavePrefix = lines.every(function (line) {
-                    return line.trim() === '' || line.indexOf(prefix) === 0;
-                });
-
-                var changed = lines.map(function (line) {
-                    if (line.trim() === '') {
-                        return line;
-                    }
-
-                    if (allHavePrefix) {
-                        return line.slice(prefix.length);
-                    }
-
-                    // Swap one prefix for the other rather than stacking them.
-                    var bare = line.replace(/^(## |- )/, '');
-
-                    return prefix + bare;
-                }).join('\n');
-
-                textarea.value = value.slice(0, lineStart) + changed + value.slice(lineEnd);
-
-                // Leave the cursor on the lines that were just changed.
-                textarea.selectionStart = lineStart;
-                textarea.selectionEnd   = lineStart + changed.length;
-                textarea.focus();
-
-                redraw();
-            }
-
-            var buttons = document.querySelectorAll('.editor__btn');
-            for (var b = 0; b < buttons.length; b++) {
-                buttons[b].addEventListener('click', function (event) {
-                    togglePrefix(event.currentTarget.getAttribute('data-prefix'));
-                });
-            }
-
-            textarea.addEventListener('input', redraw);
-
-            redraw();
-        })();
-    </script>
+    {{-- Built from resources/js/admin-blog-editor.js by: npm run build:admin-editor --}}
+    <script src="{{ asset('js/admin-blog-editor.js') }}" defer></script>
 @endsection

@@ -1,0 +1,276 @@
+/**
+ * The writing box on the admin blog form.
+ *
+ * TipTap gives the person writing a normal editor: a heading looks like a
+ * heading while they type it, instead of a line beginning "## ".
+ *
+ * What is SAVED, though, is still the same plain text it always was. The
+ * editor's document is turned back into that text on submit, and the stored
+ * text is turned into a document when the page loads. Nothing about the
+ * database column, the API, or the website changes, and no HTML is ever
+ * stored — App\Models\BlogPost::bodyBlocks() still has the last word on how a
+ * post is split up.
+ *
+ * That is also why the editor is cut down to the three things the format can
+ * hold: a paragraph, a level-2 heading and a bulleted list. Bold, italic,
+ * links, quotes and numbered lists are switched off on purpose. Offering a
+ * button whose formatting is thrown away on save is worse than not having it.
+ * They can come back when the website can render them.
+ *
+ * Built with: npm run build:admin-editor
+ * The built file is committed, because the deploy runs composer only — it
+ * never runs npm, so an unbuilt bundle would simply be missing on the server.
+ */
+
+import { Editor } from '@tiptap/core';
+import StarterKit from '@tiptap/starter-kit';
+import { Placeholder } from '@tiptap/extensions';
+
+// Same figure as BlogPost::WORDS_PER_MINUTE.
+const WORDS_PER_MINUTE = 200;
+
+/**
+ * All the text inside a node, headings and list items included.
+ */
+function textOf(node) {
+    if (!node) {
+        return '';
+    }
+
+    if (node.type === 'text') {
+        return node.text || '';
+    }
+
+    if (!node.content) {
+        return '';
+    }
+
+    return node.content.map(textOf).join('');
+}
+
+/**
+ * The editor's document, written back out as the plain text we store.
+ *
+ * This is the half that has to agree with BlogPost::bodyBlocks(). If you
+ * change the stored format, change it in app/Models/BlogPost.php too.
+ */
+export function docToText(doc) {
+    const parts = [];
+
+    for (const node of doc.content || []) {
+        if (node.type === 'heading') {
+            parts.push('## ' + textOf(node).trim());
+            continue;
+        }
+
+        if (node.type === 'bulletList') {
+            const lines = (node.content || [])
+                .map((item) => '- ' + textOf(item).trim())
+                .filter((line) => line !== '- ');
+
+            parts.push(lines.join('\n'));
+            continue;
+        }
+
+        parts.push(textOf(node).trim());
+    }
+
+    // A blank line between blocks is what separates them in the stored format.
+    return parts.filter((part) => part !== '').join('\n\n');
+}
+
+/**
+ * The stored text, read into a document the editor can show.
+ */
+export function textToDoc(text) {
+    const content = [];
+
+    let paragraph = [];
+    let items = [];
+
+    function paragraphNode(value) {
+        // A text node with an empty string is not allowed, so an empty
+        // paragraph is a paragraph with no content at all.
+        return value === ''
+            ? { type: 'paragraph' }
+            : { type: 'paragraph', content: [{ type: 'text', text: value }] };
+    }
+
+    function flushParagraph() {
+        if (paragraph.length > 0) {
+            content.push(paragraphNode(paragraph.join(' ')));
+            paragraph = [];
+        }
+    }
+
+    function flushList() {
+        if (items.length > 0) {
+            content.push({
+                type: 'bulletList',
+                content: items.map((item) => ({
+                    type: 'listItem',
+                    content: [paragraphNode(item)],
+                })),
+            });
+            items = [];
+        }
+    }
+
+    const lines = (text || '').replace(/\r\n/g, '\n').split('\n');
+
+    for (const raw of lines) {
+        const line = raw.trim();
+
+        if (line === '') {
+            flushParagraph();
+            flushList();
+            continue;
+        }
+
+        if (line.startsWith('## ')) {
+            flushParagraph();
+            flushList();
+            content.push({
+                type: 'heading',
+                attrs: { level: 2 },
+                content: [{ type: 'text', text: line.slice(3).trim() }],
+            });
+            continue;
+        }
+
+        if (line.startsWith('- ')) {
+            flushParagraph();
+            items.push(line.slice(2).trim());
+            continue;
+        }
+
+        flushList();
+        paragraph.push(line);
+    }
+
+    flushParagraph();
+    flushList();
+
+    // ProseMirror will not accept a document with nothing in it.
+    if (content.length === 0) {
+        content.push({ type: 'paragraph' });
+    }
+
+    return { type: 'doc', content };
+}
+
+/**
+ * Reading time, rounded up, at least a minute. Same sum as
+ * BlogPost::readingMinutesFor(), which is what actually gets stored.
+ */
+function readingMinutes(text) {
+    const words = text
+        .replace(/## /g, '')
+        .replace(/- /g, '')
+        .split(/\s+/)
+        .filter((word) => word !== '').length;
+
+    return Math.max(Math.ceil(words / WORDS_PER_MINUTE), 1);
+}
+
+function start() {
+    const textarea = document.getElementById('body');
+    const mount = document.getElementById('body-editor');
+    const counter = document.getElementById('body-count');
+
+    if (textarea === null || mount === null) {
+        return;
+    }
+
+    const editor = new Editor({
+        element: mount,
+        extensions: [
+            StarterKit.configure({
+                // Kept: paragraph, heading, bulletList, listItem, text.
+                heading: { levels: [2] },
+
+                // Switched off: the stored format has nowhere to put any of
+                // these, so a button for them would quietly lose the writing.
+                bold: false,
+                italic: false,
+                strike: false,
+                underline: false,
+                code: false,
+                codeBlock: false,
+                blockquote: false,
+                horizontalRule: false,
+                orderedList: false,
+                link: false,
+                // A soft break inside a paragraph would be flattened to a
+                // space on save, so it is off as well.
+                hardBreak: false,
+            }),
+
+            // An empty box with no prompt in it looks broken rather than
+            // empty. The text lives here; the stylesheet reads it off the
+            // data attribute, so it is written in one place only.
+            Placeholder.configure({ placeholder: 'Write the post here.' }),
+        ],
+        content: textToDoc(textarea.value),
+        onUpdate: refreshCount,
+        onSelectionUpdate: refreshButtons,
+        onTransaction: refreshButtons,
+    });
+
+    function currentText() {
+        return docToText(editor.getJSON());
+    }
+
+    function refreshCount() {
+        if (counter !== null) {
+            counter.textContent = readingMinutes(currentText()) + ' min read';
+        }
+    }
+
+    const buttons = Array.from(document.querySelectorAll('.editor__btn'));
+
+    function refreshButtons() {
+        for (const button of buttons) {
+            const isOn = button.dataset.block === 'heading'
+                ? editor.isActive('heading', { level: 2 })
+                : editor.isActive('bulletList');
+
+            button.classList.toggle('is-active', isOn);
+            button.setAttribute('aria-pressed', isOn ? 'true' : 'false');
+        }
+    }
+
+    for (const button of buttons) {
+        button.addEventListener('click', () => {
+            if (button.dataset.block === 'heading') {
+                editor.chain().focus().toggleHeading({ level: 2 }).run();
+            } else {
+                editor.chain().focus().toggleBulletList().run();
+            }
+        });
+    }
+
+    // The textarea is still the field that gets posted. It is hidden rather
+    // than removed, so if this script ever fails to load the form is a plain
+    // textarea again and the post can still be written.
+    textarea.style.display = 'none';
+    // A hidden field that is `required` makes Chrome refuse to submit the form
+    // and report a control it cannot focus. The server validates this anyway.
+    textarea.removeAttribute('required');
+
+    const form = textarea.form;
+    if (form !== null) {
+        form.addEventListener('submit', () => {
+            textarea.value = currentText();
+        });
+    }
+
+    refreshCount();
+    refreshButtons();
+}
+
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', start);
+} else {
+    start();
+}

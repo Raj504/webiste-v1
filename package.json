@@ -7,10 +7,16 @@
         "watch-poll": "mix watch -- --watch-options-poll=1000",
         "hot": "mix watch --hot",
         "prod": "npm run production",
-        "production": "mix --production"
+        "production": "mix --production",
+        "build:admin-editor": "esbuild resources/js/admin-blog-editor.js --bundle --minify --format=iife --target=es2019 --outfile=public/js/admin-blog-editor.js"
     },
     "devDependencies": {
+        "@tiptap/core": "^3.35.2",
+        "@tiptap/extensions": "^3.35.2",
+        "@tiptap/pm": "^3.35.2",
+        "@tiptap/starter-kit": "^3.35.2",
         "axios": "^0.21",
+        "esbuild": "^0.28.2",
         "laravel-mix": "^6.0.6",
         "lodash": "^4.17.19",
         "postcss": "^8.1.14"
