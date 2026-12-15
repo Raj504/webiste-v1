@@ -4,6 +4,13 @@ Status: **proposal, not built.** Nothing here has been implemented. It is for yo
 
 **Revision note (15 Dec 2026).** An earlier draft of this plan proposed a third `admin` role on `users.role`, admin API endpoints behind Sanctum, and a route group inside the Next.js frontend. That is all dropped. The panel is for one person — you — and it is being built as server-rendered Blade pages on the backend host, extending the admin group that already exists in `routes/web.php`. This revision reflects that decision, and it makes the plan much smaller: **no schema change, no new auth mechanism, no API work, and the frontend repo at `C:\frontend` is not touched at all.**
 
+**Decisions taken (15 Dec 2026).** Four questions from the previous revision are now answered, and the plan below reflects all four:
+
+1. **No approval gate.** Gyms keep going live the moment an owner signs up. The panel manages listings after the fact instead of holding them in a queue, and `RegisterService` is not touched.
+2. **Turning a gym down sets `status = 'paused'`**, the value that already exists. No new enum value, no schema change.
+3. **The host serves the admin domain over HTTPS**, so the panel may carry destructive actions.
+4. **The bookings list ships in phase 1**, alongside the gym pages, which pulls the index migration into phase 1 too.
+
 Written against `C:\xampp\htdocs\Gym\gym-website` (Laravel 9) as it stands today. A note on the root `CLAUDE.md` at `C:\xampp\htdocs\CLAUDE.md`: it describes a different Laravel codebase (Reportcard / Gateway V2) and does not apply to gymXpass. Everything below comes from reading this repository's own routes, models, migrations, services and CSS.
 
 ---
@@ -33,7 +40,11 @@ This is a dark theme with light text, so the chartreuse-on-white contrast proble
 
 `resources/views/partials/gym-sidebar.blade.php` is the precedent for a Blade sidebar: a plain `<aside class="sidebar">` with emoji icons and `route()` links. The admin sidebar copies its shape.
 
-**Gym approval does not actually exist.** `gyms.status` is `enum('pending', 'active', 'paused')` defaulting to `pending`, and every public read filters on it — `NearbyGymController`, `FeaturedGymController` and `GymController::show` all require `status = 'active'`. The gate is built. But `App\Services\Auth\RegisterService::registerOwner()` hard-codes `'status' => 'active'` when it creates the gym, while the API response it returns says *"Gym registered! We will verify your listing within 24 hours."* Nobody verifies anything. Every gym that signs up is live on the marketplace immediately. This is the strongest reason to build the panel, and the one change that must not ship before there is a queue to work.
+**Gyms go live immediately, and that stays.** `gyms.status` is `enum('pending', 'active', 'paused')` defaulting to `pending`, and every public read filters on it — `NearbyGymController`, `FeaturedGymController` and `GymController::show` all require `status = 'active'`. But `App\Services\Auth\RegisterService::registerOwner()` hard-codes `'status' => 'active'` when it creates the gym, so the `pending` default never applies to a real signup and nothing is ever held back.
+
+That is now a decision rather than a gap: **no approval gate.** `RegisterService` is not touched, signup stays instant, and the panel's job on gyms is reactive — look at a listing that has already gone live and pause it if it is wrong. The `pending` state therefore has no producer and stays unused; it is left in the enum because removing an enum value would mean another raw `ALTER TABLE` for no benefit.
+
+One loose end this leaves, worth a separate decision: `AuthController::registerOwner` still answers a successful signup with *"Gym registered! We will verify your listing within 24 hours."* With no gate, that sentence promises something that does not happen. It is a one-line copy change in the controller, not part of this plan, but it should not sit there indefinitely.
 
 **What the data model can and cannot support** — see section 3. Short version: gyms, bookings and settlements are fully there; reviews have no moderation state at all; coverage areas are not in the database; there are no aggregate queries for analytics.
 
@@ -67,7 +78,7 @@ Because this is server-rendered Blade, the middleware *is* the whole boundary �
 
 These are small, and they matter more once the panel can change gym status and mark money paid, not just display things.
 
-**HTTPS is mandatory, and nothing in this codebase currently enforces it.** Basic auth sends the username and password, base64-encoded (which is encoding, not encryption), on *every single request* to the admin area. Over plain HTTP those credentials travel in the clear, repeatedly, and anyone on the network path can read them. There is no `URL::forceScheme('https')` in any service provider and `SESSION_SECURE_COOKIE` is left to the environment. Before the panel grows any destructive action, confirm the Webeyesoft host terminates TLS and redirects HTTP to HTTPS for this domain, and set `SESSION_SECURE_COOKIE=true`. If the host cannot guarantee HTTPS, do not add the gym-status or mark-paid actions to this panel until it can.
+**HTTPS is confirmed on the host, so set the cookie flag to match.** Basic auth sends the username and password, base64-encoded (which is encoding, not encryption), on *every single request* to the admin area, so TLS is what keeps that credential off the wire. You have confirmed the host serves this domain over HTTPS, which clears the panel to carry destructive actions. Two things still worth doing, because the application itself does not know that: set `SESSION_SECURE_COOKIE=true` in `.env` so the session cookie is never sent over a plain connection, and consider `URL::forceScheme('https')` in `AppServiceProvider` when the app is in production, since nothing in any provider currently forces it and a generated `route()` link could come out as `http://`.
 
 **There is no brute-force protection.** `routes/web.php` is not in the `api` middleware group, so `throttle:api` never applies to it, and `AdminBasicAuth` has no rate limiting of its own. An attacker can guess the password as fast as the server will answer. Add `throttle:20,1` to the admin group alongside `admin.auth` — twenty requests a minute is generous for one human clicking around and useless for a password guesser.
 
@@ -83,9 +94,9 @@ Honest column: "Data" means the tables and columns already exist. Since this is 
 
 | Area | Data exists? | Work needed |
 | --- | --- | --- |
-| Gym approval / verification | **Yes** | Controller + view + a status action. `RegisterService` default changed from `active` to `pending`. No schema change. |
+| Gym management (pause / reactivate) | **Yes** | Controller + two views + a status action. No schema change, no `RegisterService` change. |
 | Payouts | **Yes** | **Already built.** The existing settlements page does this. |
-| Bookings oversight | **Yes** | Controller + view, plus one index migration. |
+| Bookings oversight | **Yes** | Controller + view, plus one index migration. Phase 1. |
 | Users and owners | **Partly** | Listing is easy. There is no suspended or banned state anywhere. |
 | Reviews moderation | **No** | `reviews` has no moderation column at all. Needs `hidden_at` plus filtering in two places. |
 | Coverage areas / cities | **No** | Not in the database. Hardcoded in two frontend files. |
@@ -93,15 +104,17 @@ Honest column: "Data" means the tables and columns already exist. Since this is 
 
 ### Area by area
 
-**Gym approval — the reason to build this.** The data model is already shaped for it and the public endpoints already honour it, so this is a controller, a view, and one POST action.
+**Gym management.** Not an approval queue — gyms are already live by the time you see them. This is the page you open when a listing looks wrong: a gym with no photos, a silly monthly rate, an address that does not exist, an owner who has stopped answering. You look at it and either leave it alone or pause it. The public endpoints already honour `status`, so pausing takes the listing out of search, off the featured list, and makes its detail page 404 — immediately, with no deploy.
 
-- `GET /admin/gyms` — paginated list with a `?status=pending|active|paused` chip filter, mirroring how the settlements page does its filter. Eager-load the owner (`Gym::with('owner')`) so a 50-row page is two queries, not fifty-one.
+A controller, two views, and one POST action.
+
+- `GET /admin/gyms` — paginated list with an `?status=active|paused` chip filter, mirroring how the settlements page does its filter, newest first so a fresh signup is at the top. Eager-load the owner (`Gym::with('owner')`) so a 50-row page is two queries, not fifty-one. Showing the photo count per row is what makes a bad listing obvious at a glance, so count it with `withCount('images')` rather than loading every image row.
 - `GET /admin/gyms/{gym}` — one gym with everything needed to judge it: owner name and contact, address, coordinates, monthly rate and the derived `pricing`, the photos (`$gym->photoUrls()`), amenities, operating hours.
-- `POST /admin/gyms/{gym}/status` — sets one of the three existing enum values, `@csrf` protected, redirecting back with a flash callout like the settlements toggle does.
+- `POST /admin/gyms/{gym}/status` — sets `active` or `paused`, `@csrf` protected, redirecting back with a flash callout like the settlements toggle does. Validate against the allowed values rather than passing the request straight into `update()`.
 
-Then the separate product change: flip `RegisterService::registerOwner()` to create gyms as `pending`. **This needs your explicit yes, because from the moment it lands a gym that signs up is invisible on the marketplace until you approve it.** It must not ship before the queue page works. Existing gym rows are not touched — no backfill, no mass status change, nothing written to live data.
+Two notes on the listing query. `gyms` has no index on `status` or `created_at`, so a status-filtered, date-sorted list will scan; `(status, created_at)` goes into the same index migration as the bookings indexes. And `Gym` uses `SoftDeletes`, so the default query already hides deleted gyms — if you ever want to see one, that needs `withTrashed()` explicitly, which phase 1 does not include.
 
-Worth knowing: the signup API response already promises verification within 24 hours, so this change makes the product honest rather than changing what owners were told.
+Pausing a gym writes to a live row, so the action asks for confirmation in the page before it posts, and the flash message afterwards names the gym and the new status. There is no bulk action and no "pause all" — one gym at a time, by id.
 
 **Payouts — already done.** The settlements page does exactly this job: the full money breakdown, the commission percentage at time of booking, the UPI snapshot, the paid flag and timestamp, and a checkbox that calls `Settlement::markAsPaid()`. Nothing to build. Two small improvements worth folding in when the panel grows a shared layout:
 
@@ -126,7 +139,7 @@ Hiding a review means adding a column (`hidden_at` is enough) and then changing 
 
 Making it admin-editable needs a `coverage_areas` table, a public read endpoint, admin CRUD, **and changes in the frontend repo** — which is the one thing this plan otherwise avoids entirely. Most expensive item, least urgent payoff. Later, or never.
 
-**Platform analytics — out of scope.** No aggregate queries exist, and the owner-facing analytics page in the Next app is still invented figures behind a visible "Sample data" notice. A platform-wide version needs its own query work and its own indexes. Counting rows in the approval queue and summing pending payouts covers what one operator actually needs, and both come free with the pages above.
+**Platform analytics — out of scope.** No aggregate queries exist, and the owner-facing analytics page in the Next app is still invented figures behind a visible "Sample data" notice. A platform-wide version needs its own query work and its own indexes. Counting gyms by status and summing pending payouts covers what one operator actually needs, and both come free with the pages above.
 
 ---
 
@@ -140,11 +153,12 @@ app/Http/Controllers/Admin/GymController.php      — new (name it AdminGymContr
                                                      the Admin\ namespace; the namespace
                                                      already distinguishes it from the
                                                      public App\Http\Controllers\GymController)
-app/Http/Controllers/Admin/BookingController.php  — phase 2
+app/Http/Controllers/Admin/BookingController.php  — new
 resources/views/admin/layout.blade.php      — new: <head>, shared.css, sidebar, @yield('content')
 resources/views/admin/partials/sidebar.blade.php  — new, shaped like partials/gym-sidebar.blade.php
 resources/views/admin/gyms/index.blade.php  — new
 resources/views/admin/gyms/show.blade.php   — new
+resources/views/admin/bookings/index.blade.php     — new
 resources/views/admin/settlements.blade.php — existing; later rewritten to @extends the layout
 ```
 
@@ -165,28 +179,26 @@ The naming collision is worth a comment in the file: `App\Http\Controllers\GymCo
 
 ## 5. Phasing
 
-### Phase 1 — the approval queue
+### Phase 1 — gyms, bookings, and a shared layout
 
-The smallest useful thing. It closes the gap where every gym that signs up goes live unchecked.
+Everything you asked for in the first slice. Four pages in the panel when it is done: gyms, one gym, bookings, and the settlements page that already exists.
 
-1. `throttle:20,1` added to the admin route group, and HTTPS confirmed on the host (section 2).
+1. `throttle:20,1` added to the admin route group, and `SESSION_SECURE_COOKIE=true` set (section 2).
 2. `resources/views/admin/layout.blade.php` and `admin/partials/sidebar.blade.php`.
 3. `resources/views/admin/settlements.blade.php` rewritten to `@extends` the new layout — same output, no duplicated `<head>`.
-4. `Admin\GymController` with `index`, `show` and `updateStatus`, plus the three routes in the existing group.
-5. `admin/gyms/index.blade.php` (status chips, owner eager-loaded) and `admin/gyms/show.blade.php` (full detail with approve / pause / activate).
-6. **Separately, and only with your explicit approval:** `RegisterService::registerOwner()` creates gyms as `pending`. No backfill, no change to existing rows.
+4. One index migration, before the pages that need it: `(status, created_at)` on `gyms`, `(status, created_at)` on `bookings`, `(payout_status, created_at)` on `settlements`. Index-only, no data touched.
+5. `Admin\GymController` with `index`, `show` and `updateStatus`, plus three routes in the existing group.
+6. `admin/gyms/index.blade.php` (status chips, owner eager-loaded, photo count) and `admin/gyms/show.blade.php` (full detail, pause / reactivate with a confirm).
+7. `Admin\BookingController` with `index`, plus `admin/bookings/index.blade.php` — filters on status, gym and date range, with user, gym and plan eager-loaded.
 
-Nothing in phase 1 needs a migration.
+Order matters: step 4 lands before steps 5 to 7, so no admin page ever runs an unindexed scan against live tables, not even once in testing.
 
-### Phase 2 — bookings oversight
+`RegisterService` is not touched in this phase or any other. No approval gate.
 
-7. Index migration: `(status, created_at)` on `bookings`, `(payout_status, created_at)` on `settlements`.
-8. `Admin\BookingController` plus `admin/bookings/index.blade.php`, with filters and eager-loaded relations.
+### Phase 2 — only if it is actually hurting
 
-### Phase 3 — only if it is actually hurting
-
-9. `reviews.hidden_at`, filtering in **both** `ReviewController::publicIndex` and `ReviewController::summary`, and an `admin/reviews` page.
-10. `admin/users` listing with a role filter and search.
+8. `reviews.hidden_at`, filtering in **both** `ReviewController::publicIndex` and `ReviewController::summary`, and an `admin/reviews` page.
+9. `admin/users` listing with a role filter and search.
 
 Worth doing when there is a bad review or a bad account you actually need to deal with. Until then it is a page for a problem you do not have.
 
@@ -198,17 +210,19 @@ Coverage areas as a table with admin CRUD (needs frontend changes too); platform
 
 ## 6. Rules this plan holds itself to
 
-- **No database writes without permission.** Nothing here runs an update or delete against live data on its own. The one behaviour change for real gyms — making new signups `pending` — is called out separately and waits for an explicit yes. No backfill is proposed anywhere.
-- **Every list is indexed and eager-loaded.** The `bookings` and `settlements` indexes land before the pages that need them. Every list eager-loads its relations, so a 50-row page is a handful of queries rather than 150.
+- **No database writes without permission.** The only live-data write in the whole plan is a gym's `status`, from an action you click, one gym at a time. The index migration touches indexes, not rows. No backfill, no mass update, no delete is proposed anywhere.
+- **Every list is indexed and eager-loaded.** The `gyms`, `bookings` and `settlements` indexes land in step 4, before any of the pages that query them. Every list eager-loads its relations, so a 50-row page is a handful of queries rather than 150.
 - **Simple enough to read in one pass.** One middleware with one comparison, one controller per area, one Blade view per page, plain forms. No policies, no gates, no permission system, no base admin controller.
 - **No UI over data that does not exist.** Reviews moderation, user suspension, coverage areas and platform analytics are each marked as needing backend work first, rather than drawn as pages that would show invented figures.
 - **One design system on this side.** `shared.css` as it stands. The frontend's chartreuse tokens stay in the frontend.
 
 ---
 
-## Open questions for you
+## What still needs a word from you
 
-1. **Approval gate:** do you want new gyms to land as `pending` and stay invisible until you approve them? That is the point of phase 1, but it changes signup behaviour for real gyms, so it ships only on your word and only after the queue page works.
-2. **Reject vs pause:** when you turn a gym down, should its status become `paused` — which already exists and needs no schema change — or do you want a distinct `rejected` value?
-3. **HTTPS on the Webeyesoft host:** is the admin domain served over HTTPS with an HTTP redirect? I need to know before adding the status and mark-paid actions, for the reason in section 2.
-4. **Scope of phase 1:** approval queue only, or do you also want the bookings list in the first slice? Bookings needs one index migration, so it is slightly more than a page.
+Nothing blocks phase 1 — the four open questions are answered and written into the plan above. Two small things are worth a yes or no at some point, neither of which holds up the build:
+
+1. **The signup message.** `AuthController::registerOwner` still tells a new owner *"Gym registered! We will verify your listing within 24 hours."* With no approval gate, nothing verifies anything. One line to change, in the controller, whenever you want it changed.
+2. **Bookings filters.** The plan assumes status, gym and date range are the three filters worth having. If what you actually reach for is a booking reference or a phone number, say so and the page gets a search box instead of a third filter.
+
+And one standing rule for the build itself: the only thing phase 1 writes to live data is a gym's `status`, from the one action you click, one gym at a time. The index migration touches indexes, not rows. Nothing else in this plan updates, deletes or backfills anything.
