@@ -30,7 +30,94 @@ import { Placeholder } from '@tiptap/extensions';
 const WORDS_PER_MINUTE = 200;
 
 /**
- * All the text inside a node, headings and list items included.
+ * Whether a node carries the given mark.
+ */
+function hasMark(node, name) {
+    return (node.marks || []).some((mark) => mark.type === name);
+}
+
+/**
+ * The address on a node's link mark, or null when it has none.
+ */
+function linkHref(node) {
+    const mark = (node.marks || []).find((item) => item.type === 'link');
+
+    return mark && mark.attrs ? mark.attrs.href || null : null;
+}
+
+/**
+ * One piece of text with its bold and italic markers around it. The link is
+ * not added here — see inlineText() for why.
+ */
+function markedText(node) {
+    const text = node.text || '';
+
+    if (text === '') {
+        return '';
+    }
+
+    const bold = hasMark(node, 'bold');
+    const italic = hasMark(node, 'italic');
+
+    if (bold && italic) {
+        return '***' + text + '***';
+    }
+
+    if (bold) {
+        return '**' + text + '**';
+    }
+
+    if (italic) {
+        return '*' + text + '*';
+    }
+
+    return text;
+}
+
+/**
+ * A row of inline nodes, written back out as text.
+ *
+ * Neighbours that share one address are gathered into a single link first.
+ * Without that, linking a sentence that already has a bold word in it would
+ * write the address out once per piece — correct, but three times the text
+ * for no reason.
+ *
+ * The marks end up inside the link, which is the order the reading end in
+ * BlogPost::inlineRuns() expects: [**like this**](https://...).
+ */
+function inlineText(nodes) {
+    let out = '';
+    let index = 0;
+
+    while (index < nodes.length) {
+        const node = nodes[index];
+        const href = node.type === 'text' ? linkHref(node) : null;
+
+        if (href === null) {
+            out += textOf(node);
+            index += 1;
+            continue;
+        }
+
+        let inner = '';
+        while (
+            index < nodes.length
+            && nodes[index].type === 'text'
+            && linkHref(nodes[index]) === href
+        ) {
+            inner += markedText(nodes[index]);
+            index += 1;
+        }
+
+        out += '[' + inner + '](' + href + ')';
+    }
+
+    return out;
+}
+
+/**
+ * All the text inside a node, with its markers, headings and list items
+ * included.
  */
 function textOf(node) {
     if (!node) {
@@ -38,14 +125,14 @@ function textOf(node) {
     }
 
     if (node.type === 'text') {
-        return node.text || '';
+        return markedText(node);
     }
 
     if (!node.content) {
         return '';
     }
 
-    return node.content.map(textOf).join('');
+    return inlineText(node.content);
 }
 
 /**
@@ -80,6 +167,91 @@ export function docToText(doc) {
 }
 
 /**
+ * Addresses we are willing to turn into a link. Anything else is left as
+ * writing, the same refusal BlogPost::addressIsSafe() makes.
+ */
+const SAFE_SCHEMES = ['https://', 'http://', 'mailto:'];
+
+function addressIsSafe(address) {
+    const lower = address.toLowerCase();
+
+    return SAFE_SCHEMES.some((scheme) => lower.startsWith(scheme));
+}
+
+/**
+ * One line of stored text, read into the editor's text nodes and their marks.
+ *
+ * This is the mirror of BlogPost::inlineRuns(). Bold-and-italic is looked for
+ * before bold, and bold before italic, for the same reason: "***x***" has to
+ * be read whole or the bold rule takes "**" and leaves a stray "*".
+ */
+function inlineNodes(text, href) {
+    const nodes = [];
+
+    function push(value, bold, italic) {
+        if (value === '') {
+            return;
+        }
+
+        const marks = [];
+        if (bold) {
+            marks.push({ type: 'bold' });
+        }
+        if (italic) {
+            marks.push({ type: 'italic' });
+        }
+        if (href) {
+            marks.push({ type: 'link', attrs: { href: href } });
+        }
+
+        const node = { type: 'text', text: value };
+        if (marks.length > 0) {
+            node.marks = marks;
+        }
+
+        nodes.push(node);
+    }
+
+    // A link inside a link is not a thing, so it is only looked for at the
+    // top level.
+    const pattern = href
+        ? /\*\*\*(.+?)\*\*\*|\*\*(.+?)\*\*|\*(.+?)\*/g
+        : /\*\*\*(.+?)\*\*\*|\*\*(.+?)\*\*|\*(.+?)\*|\[([^\]]+)\]\(([^)\s]+)\)/g;
+
+    let offset = 0;
+    let match;
+
+    while ((match = pattern.exec(text)) !== null) {
+        if (match.index > offset) {
+            push(text.slice(offset, match.index), false, false);
+        }
+
+        if (match[1] !== undefined) {
+            push(match[1], true, true);
+        } else if (match[2] !== undefined) {
+            push(match[2], true, false);
+        } else if (match[3] !== undefined) {
+            push(match[3], false, true);
+        } else if (addressIsSafe(match[5])) {
+            for (const inner of inlineNodes(match[4], match[5])) {
+                nodes.push(inner);
+            }
+        } else {
+            // Not an address we will link to, so it stays as writing.
+            push(match[0], false, false);
+        }
+
+        offset = match.index + match[0].length;
+    }
+
+    if (offset < text.length) {
+        push(text.slice(offset), false, false);
+    }
+
+    return nodes;
+}
+
+/**
  * The stored text, read into a document the editor can show.
  */
 export function textToDoc(text) {
@@ -89,11 +261,13 @@ export function textToDoc(text) {
     let items = [];
 
     function paragraphNode(value) {
-        // A text node with an empty string is not allowed, so an empty
-        // paragraph is a paragraph with no content at all.
-        return value === ''
+        const inline = inlineNodes(value, null);
+
+        // A paragraph with no text nodes at all is how an empty one is
+        // written; a text node holding an empty string is not allowed.
+        return inline.length === 0
             ? { type: 'paragraph' }
-            : { type: 'paragraph', content: [{ type: 'text', text: value }] };
+            : { type: 'paragraph', content: inline };
     }
 
     function flushParagraph() {
@@ -133,7 +307,7 @@ export function textToDoc(text) {
             content.push({
                 type: 'heading',
                 attrs: { level: 2 },
-                content: [{ type: 'text', text: line.slice(3).trim() }],
+                content: inlineNodes(line.slice(3).trim(), null),
             });
             continue;
         }
@@ -189,10 +363,18 @@ function start() {
                 // Kept: paragraph, heading, bulletList, listItem, text.
                 heading: { levels: [2] },
 
-                // Switched off: the stored format has nowhere to put any of
-                // these, so a button for them would quietly lose the writing.
-                bold: false,
-                italic: false,
+                // Only these three schemes become a link. The server refuses
+                // anything else again when it reads the text back, and
+                // openOnClick keeps a click in the admin from following one.
+                link: {
+                    openOnClick: false,
+                    autolink: false,
+                    protocols: ['http', 'https', 'mailto'],
+                },
+
+                // Still switched off: the stored format has nowhere to put
+                // any of these, so a button for them would quietly lose the
+                // writing.
                 strike: false,
                 underline: false,
                 code: false,
@@ -200,7 +382,6 @@ function start() {
                 blockquote: false,
                 horizontalRule: false,
                 orderedList: false,
-                link: false,
                 // A soft break inside a paragraph would be flattened to a
                 // space on save, so it is off as well.
                 hardBreak: false,
@@ -229,23 +410,71 @@ function start() {
 
     const buttons = Array.from(document.querySelectorAll('.editor__btn'));
 
+    /**
+     * Whether the cursor is currently sitting in the thing a button makes.
+     */
+    function isOn(name) {
+        if (name === 'heading') {
+            return editor.isActive('heading', { level: 2 });
+        }
+
+        return editor.isActive(name);
+    }
+
     function refreshButtons() {
         for (const button of buttons) {
-            const isOn = button.dataset.block === 'heading'
-                ? editor.isActive('heading', { level: 2 })
-                : editor.isActive('bulletList');
+            const on = isOn(button.dataset.block);
 
-            button.classList.toggle('is-active', isOn);
-            button.setAttribute('aria-pressed', isOn ? 'true' : 'false');
+            button.classList.toggle('is-active', on);
+            button.setAttribute('aria-pressed', on ? 'true' : 'false');
         }
+    }
+
+    /**
+     * Puts a link on the selected words, or takes one off.
+     *
+     * window.prompt is not pretty, but this is an internal page used by one
+     * person, and a prompt needs no markup, no styling and nothing to go
+     * wrong. Leaving the box empty removes the link.
+     */
+    function editLink() {
+        const existing = editor.getAttributes('link').href || '';
+        const answer = window.prompt('Address for this link (leave empty to remove it):', existing);
+
+        // Cancelled: change nothing.
+        if (answer === null) {
+            return;
+        }
+
+        const address = answer.trim();
+
+        if (address === '') {
+            editor.chain().focus().unsetLink().run();
+            return;
+        }
+
+        if (!addressIsSafe(address)) {
+            window.alert('A link has to start with https://, http:// or mailto:.');
+            return;
+        }
+
+        editor.chain().focus().extendMarkRange('link').setLink({ href: address }).run();
     }
 
     for (const button of buttons) {
         button.addEventListener('click', () => {
-            if (button.dataset.block === 'heading') {
+            const what = button.dataset.block;
+
+            if (what === 'heading') {
                 editor.chain().focus().toggleHeading({ level: 2 }).run();
-            } else {
+            } else if (what === 'bulletList') {
                 editor.chain().focus().toggleBulletList().run();
+            } else if (what === 'bold') {
+                editor.chain().focus().toggleBold().run();
+            } else if (what === 'italic') {
+                editor.chain().focus().toggleItalic().run();
+            } else if (what === 'link') {
+                editLink();
             }
         });
     }

@@ -107,7 +107,7 @@ class BlogPost extends Model
                 $this->flushParagraph($blocks, $paragraphLines);
                 $this->flushList($blocks, $listItems);
 
-                $blocks[] = ['type' => 'h2', 'text' => trim(substr($line, 3))];
+                $blocks[] = ['type' => 'h2', 'content' => $this->inlineRuns(trim(substr($line, 3)))];
                 continue;
             }
 
@@ -138,8 +138,10 @@ class BlogPost extends Model
      */
     public static function readingMinutesFor(string $body): int
     {
-        // Drop the few bits of markup so "##" is not counted as a word.
-        $plain = str_replace(['## ', '- '], '', $body);
+        // Drop the markers so none of them is counted as a word. A link
+        // becomes the words a reader actually sees, not its address.
+        $plain = preg_replace('/\[([^\]]+)\]\([^)\s]+\)/u', '$1', $body);
+        $plain = str_replace(['## ', '- ', '***', '**', '*'], '', $plain ?? '');
 
         $words = str_word_count(strip_tags($plain));
 
@@ -175,6 +177,138 @@ class BlogPost extends Model
 
     // ── Private ───────────────────────────────────────────────────────────────
 
+    /**
+     * Splits a line of writing into runs: the pieces of it that are styled
+     * differently from each other.
+     *
+     * A run is a plain array:
+     *
+     *     ['text' => 'hello']
+     *     ['text' => 'hello', 'bold' => true]
+     *     ['text' => 'our pricing', 'href' => 'https://...']
+     *
+     * Three markers are understood, and nothing else:
+     *
+     *     **bold**   *italic*   [the words](https://the-address)
+     *
+     * A link whose address is not http, https or mailto is left alone as
+     * ordinary text — "javascript:" and friends must never reach an href.
+     * Marks inside a link's words are kept, and every run the link produces
+     * carries the same address.
+     *
+     * This stays plain text throughout. It never builds HTML, which is what
+     * lets the website render a post without trusting it.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    private function inlineRuns(string $text, ?string $href = null): array
+    {
+        $runs = [];
+
+        // Bold first, so "**x**" is not read as an empty italic. Links are
+        // only looked for at the top level: a link inside a link is not a
+        // thing, and allowing it would let one address hide another.
+        // Bold-and-italic first, then bold, then italic: "***x***" has to be
+        // read whole, or the bold rule would take "**" and leave a stray "*".
+        $pattern = $href === null
+            ? '/\*\*\*(.+?)\*\*\*|\*\*(.+?)\*\*|\*(.+?)\*|\[([^\]]+)\]\(([^)\s]+)\)/u'
+            : '/\*\*\*(.+?)\*\*\*|\*\*(.+?)\*\*|\*(.+?)\*/u';
+
+        $offset = 0;
+
+        while (preg_match($pattern, $text, $matches, PREG_OFFSET_CAPTURE, $offset)) {
+            $wholeStart = $matches[0][1];
+
+            // Whatever sat between the last marker and this one.
+            if ($wholeStart > $offset) {
+                $runs[] = $this->run(substr($text, $offset, $wholeStart - $offset), $href);
+            }
+
+            if ($this->matched($matches, 1)) {
+                $runs[] = $this->run($matches[1][0], $href, true, true);
+            } elseif ($this->matched($matches, 2)) {
+                $runs[] = $this->run($matches[2][0], $href, true, false);
+            } elseif ($this->matched($matches, 3)) {
+                $runs[] = $this->run($matches[3][0], $href, false, true);
+            } else {
+                // A link. The words inside it may be bold or italic, so they
+                // go through this same method, carrying the address down.
+                $address = $matches[5][0];
+
+                if ($this->addressIsSafe($address)) {
+                    foreach ($this->inlineRuns($matches[4][0], $address) as $inner) {
+                        $runs[] = $inner;
+                    }
+                } else {
+                    // Not an address we will link to, so it is just writing.
+                    $runs[] = $this->run($matches[0][0], $href);
+                }
+            }
+
+            $offset = $wholeStart + strlen($matches[0][0]);
+        }
+
+        // Whatever is left after the last marker.
+        if ($offset < strlen($text)) {
+            $runs[] = $this->run(substr($text, $offset), $href);
+        }
+
+        // An empty line still has to be something.
+        if (empty($runs)) {
+            $runs[] = ['text' => ''];
+        }
+
+        return $runs;
+    }
+
+    /**
+     * True when the given group took part in the match. An unmatched group
+     * is reported at offset -1.
+     *
+     * @param array<int, array{0: string, 1: int}> $matches
+     */
+    private function matched(array $matches, int $group): bool
+    {
+        return isset($matches[$group]) && $matches[$group][1] !== -1;
+    }
+
+    /**
+     * One run, with only the keys it actually needs.
+     *
+     * @return array<string, mixed>
+     */
+    private function run(string $text, ?string $href, bool $bold = false, bool $italic = false): array
+    {
+        $run = ['text' => $text];
+
+        if ($bold) {
+            $run['bold'] = true;
+        }
+
+        if ($italic) {
+            $run['italic'] = true;
+        }
+
+        if ($href !== null) {
+            $run['href'] = $href;
+        }
+
+        return $run;
+    }
+
+    /**
+     * Whether an address is one we are willing to put in a link.
+     *
+     * Anything else — "javascript:", "data:", a bare word — is refused and
+     * the whole link is kept as writing instead.
+     */
+    private function addressIsSafe(string $address): bool
+    {
+        $lower = strtolower($address);
+
+        return Str::startsWith($lower, ['https://', 'http://', 'mailto:']);
+    }
+
     private static function slugTaken(string $slug, ?int $ignoreId): bool
     {
         $query = self::where('slug', $slug);
@@ -199,7 +333,7 @@ class BlogPost extends Model
             return;
         }
 
-        $blocks[] = ['type' => 'p', 'text' => implode(' ', $paragraphLines)];
+        $blocks[] = ['type' => 'p', 'content' => $this->inlineRuns(implode(' ', $paragraphLines))];
 
         $paragraphLines = [];
     }
@@ -216,7 +350,12 @@ class BlogPost extends Model
             return;
         }
 
-        $blocks[] = ['type' => 'ul', 'items' => $listItems];
+        $items = [];
+        foreach ($listItems as $item) {
+            $items[] = $this->inlineRuns($item);
+        }
+
+        $blocks[] = ['type' => 'ul', 'items' => $items];
 
         $listItems = [];
     }

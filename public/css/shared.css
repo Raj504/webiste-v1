@@ -733,6 +733,26 @@ textarea.field__input {
   color: var(--text-muted);
 }
 
+/* A hairline between the block buttons and the inline ones. */
+.editor__sep {
+  width: 1px;
+  align-self: stretch;
+  margin: 0 2px;
+  background: var(--border-1);
+}
+
+/* The two buttons say what they do by how they are set. */
+.editor__btn--bold { font-weight: 700; }
+.editor__btn--italic { font-style: italic; }
+
+/* Links inside the editor, so they can be told apart while writing. */
+.editor__surface .tiptap a {
+  color: var(--brand);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: text;
+}
+
 /* A pressed toolbar button, so it is clear what the cursor is sitting in. */
 .editor__btn.is-active {
   background: var(--brand-dim);

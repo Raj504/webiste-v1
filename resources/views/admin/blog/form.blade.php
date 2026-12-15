@@ -104,6 +104,13 @@
                                         aria-pressed="false">Heading</button>
                                 <button type="button" class="editor__btn" data-block="bulletList"
                                         aria-pressed="false">Bullet list</button>
+                                <span class="editor__sep" aria-hidden="true"></span>
+                                <button type="button" class="editor__btn editor__btn--bold" data-block="bold"
+                                        aria-pressed="false">Bold</button>
+                                <button type="button" class="editor__btn editor__btn--italic" data-block="italic"
+                                        aria-pressed="false">Italic</button>
+                                <button type="button" class="editor__btn" data-block="link"
+                                        aria-pressed="false">Link</button>
                                 <span class="editor__count" id="body-count"></span>
                             </div>
 
@@ -114,9 +121,11 @@
                         </div>
 
                         <span class="field__hint">
-                            A heading, a bulleted list and ordinary paragraphs. Bold, italics and links
-                            are not offered because the website has no way to show them yet, and a button
-                            whose formatting is dropped on save would be worse than none.
+                            Headings, bulleted lists, bold, italics and links. A link has to start with
+                            https://, http:// or mailto: — anything else is kept as plain writing rather
+                            than linked. Quotes, numbered lists and code are not offered: the website has
+                            no way to show them, and a button whose formatting is dropped on save would be
+                            worse than none.
                         </span>
                     </div>
 
