@@ -31,15 +31,17 @@
     </nav>
 
     <div class="sidebar__footer">
-        {{-- No log-out link: this area uses HTTP basic auth, which the browser
-             holds for the rest of its session. Closing the browser is the way
-             out. --}}
         <div class="sidebar__profile">
             <div class="sidebar__gym-avatar">🔑</div>
             <div>
                 <div class="sidebar__gym-name">Platform admin</div>
-                <div class="sidebar__gym-status">Internal · basic auth</div>
+                <div class="sidebar__gym-status">Internal · signed in</div>
             </div>
         </div>
+
+        <form method="POST" action="{{ route('admin.logout') }}" class="mt-12">
+            @csrf
+            <button type="submit" class="btn btn--ghost btn--sm btn--full">Sign out</button>
+        </form>
     </div>
 </aside>

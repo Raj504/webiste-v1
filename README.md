@@ -55,7 +55,7 @@ gym-website/                  ← Laravel project root
 │   │   │   │   └── BookingController.php         ← read-only booking oversight
 │   │   │   └── GymController.php                 ← show, update, operating hours
 │   │   ├── Middleware/
-│   │   │   └── AdminBasicAuth.php                ← gates /admin/* via ADMIN_USERNAME/PASSWORD
+│   │   │   └── AdminAuth.php                     ← gates /admin/* on a signed-in session
 │   │   └── Requests/Owner/
 │   │       ├── CreateGymPlanRequest.php / UpdateGymPlanRequest.php
 │   │       ├── SyncAmenitiesRequest.php / AddCustomAmenityRequest.php
@@ -385,7 +385,7 @@ GET    /owner/gym/payouts                     settlement history, paginated
 GET    /owner/gym/payouts/summary             lifetime earnings, pending amount, commission, UPI id
 ```
 
-### Internal admin (web routes, HTTP Basic Auth via `admin.auth` — not Sanctum)
+### Internal admin (web routes, session login via `admin.auth` — not Sanctum)
 
 ```
 GET  /admin/gyms                              gym listings (filter ?status=active|paused)
@@ -399,9 +399,15 @@ GET  /admin/settlements                       payout tracking screen (filter ?st
 POST /admin/settlements/{settlement}/toggle-paid   flip a settlement between pending/paid
 ```
 
-Gated by `ADMIN_USERNAME`/`ADMIN_PASSWORD` in `.env`, not a real user role — there is no admin role in this app. See `app/Http/Middleware/AdminBasicAuth.php`.
+Sign in at **`/admin/login`** with `ADMIN_USERNAME`/`ADMIN_PASSWORD` from `.env`. Not a real user role — there is no admin role in this app; the credentials are checked once by `Admin\AuthController` and the answer is kept in the session, which `app/Http/Middleware/AdminAuth.php` then reads. Sign out from the sidebar button (`POST /admin/logout`).
 
-The whole group also carries `throttle:20,1`. These are web routes, so they are **not** in the `api` middleware group and `throttle:api` never reaches them, and `AdminBasicAuth` has no rate limit of its own — without this the shared password could be guessed as fast as the server answers.
+```
+GET  /admin/login                             sign-in page (outside the gate)
+POST /admin/login                             check credentials (throttle:5,1)
+POST /admin/logout                            invalidate the session
+```
+
+Rate limits are set per group, because these are web routes: they are **not** in the `api` middleware group, so `throttle:api` never reaches them and the middleware has no limit of its own. The login POST is `throttle:5,1` — five attempts a minute per IP, since a shared password with no account lockout is otherwise guessable as fast as the server answers. The gated pages are `throttle:60,1`.
 
 ---
 
@@ -489,7 +495,7 @@ Lets a gym owner track their own regular/local members (not just travelers-via-p
 
 ## Admin Panel
 
-Internal, one operator, HTTP Basic Auth. Server-rendered Blade under `/admin/*` — no API, no Sanctum, no JavaScript framework, and nothing in the Next.js frontend repo. Every page extends `resources/views/admin/layout.blade.php` and is styled from `public/css/shared.css` only; that is the dark orange theme, **not** the frontend's chartreuse light theme, so don't mix tokens between the two. The plan behind it is `docs/admin-panel-plan.md`.
+Internal, one operator, session login at `/admin/login`. Server-rendered Blade under `/admin/*` — no API, no Sanctum, no JavaScript framework, and nothing in the Next.js frontend repo. Every page extends `resources/views/admin/layout.blade.php` and is styled from `public/css/shared.css` only; that is the dark orange theme, **not** the frontend's chartreuse light theme, so don't mix tokens between the two. The plan behind it is `docs/admin-panel-plan.md`.
 
 **Gyms** (`/admin/gyms`) — this is *not* an approval queue. `RegisterService::registerOwner()` creates every gym as `active`, so a gym is live on the marketplace the moment its owner signs up, and that is deliberate. These pages are for the other direction: spot a listing that is wrong (no photos, a silly monthly rate, a bad address) and pause it. Pausing takes it out of search, off the featured list and 404s its public page immediately, because `NearbyGymController`, `FeaturedGymController` and the public `GymController` all require `status = 'active'`. Only `active` and `paused` can be set — `pending` is in the `gyms.status` enum but nothing produces it.
 
@@ -620,7 +626,7 @@ RAZORPAY_KEY_SECRET=...
 RAZORPAY_WEBHOOK_SECRET=...      # from Razorpay Dashboard → Settings → Webhooks, NOT the same as key secret
 RAZORPAY_COMMISSION_PCT=10
 
-ADMIN_USERNAME=...        # gates /admin/settlements
+ADMIN_USERNAME=...        # the /admin/login credentials
 ADMIN_PASSWORD=...
 
 MAIL_MAILER=smtp          # needs a REAL provider for membership reminders to actually send —

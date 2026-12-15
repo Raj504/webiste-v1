@@ -4,6 +4,7 @@ use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\HomeController;
 use App\Http\Controllers\GymController;
 use App\Http\Controllers\Admin\SettlementController;
+use App\Http\Controllers\Admin\AuthController as AdminAuthController;
 // Aliased because App\Http\Controllers\GymController is the public one, already
 // imported above. Same short name, two different controllers.
 use App\Http\Controllers\Admin\GymController as AdminGymController;
@@ -41,15 +42,30 @@ Route::controller(GymController::class)->group(function () {
     Route::get('/analytics', 'analytics')->name('analytics');
 });
 
-// Internal — Raj only. Gated by shared basic-auth creds (ADMIN_USERNAME/ADMIN_PASSWORD in .env),
-// not a real user role, since the app has no admin role yet.
+// Internal — Raj only. One shared username and password from .env
+// (ADMIN_USERNAME / ADMIN_PASSWORD), typed into /admin/login and then kept in
+// the session. Not a real user role; the app still has no admin role.
 //
-// throttle:20,1 caps this whole area at 20 requests a minute per IP. These
-// routes are in routes/web.php, which is NOT in the 'api' middleware group, so
-// 'throttle:api' never reaches them and AdminBasicAuth has no rate limit of
-// its own. Without this, a shared password is guessable as fast as the server
-// can answer. Twenty a minute is plenty for one person clicking around.
-Route::middleware(['admin.auth', 'throttle:20,1'])->prefix('admin')->group(function () {
+// The login pages sit OUTSIDE the gated group below, or signing in would
+// require being signed in already.
+//
+// throttle:5,1 on the POST: five attempts a minute per IP. These routes are in
+// routes/web.php, which is NOT in the 'api' middleware group, so 'throttle:api'
+// never reaches them, and without a limit of their own a shared password could
+// be guessed as fast as the server answers.
+Route::prefix('admin')->group(function () {
+    Route::get('/login',  [AdminAuthController::class, 'showLogin'])->name('admin.login');
+    Route::post('/login', [AdminAuthController::class, 'login'])
+        ->middleware('throttle:5,1')
+        ->name('admin.login.attempt');
+});
+
+// Everything below needs a signed-in session. throttle:60,1 is generous for one
+// person clicking around and still caps a runaway script.
+Route::middleware(['admin.auth', 'throttle:60,1'])->prefix('admin')->group(function () {
+
+    Route::post('/logout', [AdminAuthController::class, 'logout'])->name('admin.logout');
+
     Route::get('/settlements', [SettlementController::class, 'index'])->name('admin.settlements');
     Route::post('/settlements/{settlement}/toggle-paid', [SettlementController::class, 'togglePaid'])->name('admin.settlements.toggle-paid');
 

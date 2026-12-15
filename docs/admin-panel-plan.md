@@ -61,7 +61,7 @@ You are the only operator, the mechanism already exists and already guards real 
 What this costs, stated plainly so it is a choice and not an accident:
 
 - **No record of who did what.** With one shared credential there is no user id to attach to an action. Fine for one person. The moment a second person needs access, this breaks, and that is the point at which the role-based plan from the earlier draft becomes worth its cost.
-- **No logout.** Browsers hold basic-auth credentials for the rest of the browser session. For a solo operator on their own machine, acceptable.
+- ~~**No logout.**~~ Fixed on 15 Dec 2026: HTTP basic auth was replaced with a session login at `/admin/login`, so there is a Sign out button and the password is sent once instead of on every request. The credentials themselves did not change — still the shared `ADMIN_USERNAME` / `ADMIN_PASSWORD` from `.env`, still no admin row in the users table.
 - **The credential is in `.env`,** so it is as safe as the server is. It is not hashed anywhere, because there is nothing to hash it against.
 
 One thing the middleware already gets right: if either env var is missing or empty it denies everything, rather than letting a blank password through. It fails closed. Keep that behaviour when touching the file.
@@ -80,7 +80,7 @@ Because this is server-rendered Blade, the middleware *is* the whole boundary �
 
 These are small, and they matter more once the panel can change gym status and mark money paid, not just display things.
 
-**HTTPS is confirmed on the host, so set the cookie flag to match.** Basic auth sends the username and password, base64-encoded (which is encoding, not encryption), on *every single request* to the admin area, so TLS is what keeps that credential off the wire. You have confirmed the host serves this domain over HTTPS, which clears the panel to carry destructive actions. Two things still worth doing, because the application itself does not know that: set `SESSION_SECURE_COOKIE=true` in `.env` so the session cookie is never sent over a plain connection, and consider `URL::forceScheme('https')` in `AppServiceProvider` when the app is in production, since nothing in any provider currently forces it and a generated `route()` link could come out as `http://`.
+**HTTPS is confirmed on the host, so set the cookie flag to match.** The login form posts the password once over TLS, and after that the session cookie is what identifies the browser — so TLS is what keeps both off the wire. (Before 15 Dec 2026 this area used HTTP basic auth, which re-sent the username and password, base64-encoded — encoding, not encryption — on every single request; the session login narrows that exposure to one request.) You have confirmed the host serves this domain over HTTPS, which clears the panel to carry destructive actions. Two things still worth doing, because the application itself does not know that: set `SESSION_SECURE_COOKIE=true` in `.env` so the session cookie is never sent over a plain connection, and consider `URL::forceScheme('https')` in `AppServiceProvider` when the app is in production, since nothing in any provider currently forces it and a generated `route()` link could come out as `http://`.
 
 **There is no brute-force protection.** `routes/web.php` is not in the `api` middleware group, so `throttle:api` never applies to it, and `AdminBasicAuth` has no rate limiting of its own. An attacker can guess the password as fast as the server will answer. Add `throttle:20,1` to the admin group alongside `admin.auth` — twenty requests a minute is generous for one human clicking around and useless for a password guesser.
 
@@ -200,6 +200,18 @@ Verified against a throwaway SQLite database, never against live data: all six r
 Order matters: step 4 lands before steps 5 to 7, so no admin page ever runs an unindexed scan against live tables, not even once in testing.
 
 `RegisterService` is not touched in this phase or any other. No approval gate.
+
+### Added after phase 1 — session login, 15 Dec 2026
+
+HTTP basic auth was replaced with a login page, because basic auth has no log out and re-sends the password on every request. Same shared credentials from `.env`, no schema change, no admin role:
+
+- `app/Http/Middleware/AdminAuth.php` replaces `AdminBasicAuth.php` (deleted); the `admin.auth` key in `Http\Kernel` now points at it. It checks one session flag and redirects to the login page, remembering the page that was asked for.
+- `app/Http/Controllers/Admin/AuthController.php` checks the credentials with `hash_equals`, regenerates the session id on success so a planted session id cannot become a signed-in one, and fails closed if either `.env` value is missing.
+- `resources/views/admin/login.blade.php`, standalone — there is no sidebar to show somebody who is not signed in.
+- The login routes sit outside the gated group, or signing in would need a signed-in session. `POST /admin/login` is `throttle:5,1`; the gated pages are `throttle:60,1`.
+- Sign out button in the sidebar, posting to `POST /admin/logout`, which invalidates the session and reissues the CSRF token.
+
+Verified locally: a gated page redirects to the login page when signed out, a wrong password gives one generic message without saying which field was wrong, the right password lands on the page originally asked for, the session id changes on login, the sixth login attempt in a minute returns 429, and after signing out the gated pages redirect again.
 
 ### Phase 2 — only if it is actually hurting
 
