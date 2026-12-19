@@ -483,7 +483,7 @@ route list. It needs no constraint of its own. One `use` statement was added for
 #### 1. HIGH — the homepage still states invented prices as current. Left.
 
 `C:\frontend\app\page.tsx`, the pricing section at roughly lines 417 to 458. Line 420 reads
-"Prices are set by each gym. These are the lowest prices you'll find on gymXpass right now." Under
+"Prices are set by each gym. These are the lowest prices you'll find on GymXpass right now." Under
 it sit four hardcoded cards: 1 Day "From ₹199", 3 Days "From ₹549", 7 Days "From ₹999", 1 Month
 "From ₹2,999", with a "Most booked" badge on the seven-day card.
 
@@ -742,7 +742,7 @@ page or the search page.
    and what is your preferred fix on what will be the app's hottest route — an index on
    `gyms.status`, a stored rating column maintained by an observer, or a cache?
 2. The pricing section of `app/page.tsx` — the four "From ₹199 / ₹549 / ₹999 / ₹2,999" cards under
-   copy reading "These are the lowest prices you'll find on gymXpass right now" — is still fully
+   copy reading "These are the lowest prices you'll find on GymXpass right now" — is still fully
    hardcoded, and the real cheapest enabled plans are ₹100, ₹250, ₹500 and ₹1,000. It now sits one
    section below your truthful card grid. Did you see it and decide it was out of scope, or did you
    miss it? And do you want a "cheapest enabled plan per duration" field added to `/gyms/featured`,

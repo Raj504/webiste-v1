@@ -1,4 +1,4 @@
-# gymXpass platform admin panel — implementation plan
+# GymXpass platform admin panel — implementation plan
 
 Status: **phase 1 is built** (commit `13420d0`, 15 Dec 2026). Phase 2 is not. The sections below are kept as written so the reasoning behind the decisions stays readable; see "Phasing" for what shipped and what did not.
 
@@ -13,7 +13,7 @@ One thing phase 1 added that was not in the plan: `resources/views/admin/partial
 3. **The host serves the admin domain over HTTPS**, so the panel may carry destructive actions.
 4. **The bookings list ships in phase 1**, alongside the gym pages, which pulls the index migration into phase 1 too.
 
-Written against `C:\xampp\htdocs\Gym\gym-website` (Laravel 9) as it stands today. A note on the root `CLAUDE.md` at `C:\xampp\htdocs\CLAUDE.md`: it describes a different Laravel codebase (Reportcard / Gateway V2) and does not apply to gymXpass. Everything below comes from reading this repository's own routes, models, migrations, services and CSS.
+Written against `C:\xampp\htdocs\Gym\gym-website` (Laravel 9) as it stands today. A note on the root `CLAUDE.md` at `C:\xampp\htdocs\CLAUDE.md`: it describes a different Laravel codebase (Reportcard / Gateway V2) and does not apply to GymXpass. Everything below comes from reading this repository's own routes, models, migrations, services and CSS.
 
 ---
 

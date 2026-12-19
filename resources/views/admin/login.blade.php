@@ -11,7 +11,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width,initial-scale=1.0">
     <meta name="robots" content="noindex,nofollow">
-    <title>Sign in – gymXpass Admin</title>
+    <title>Sign in – GymXpass Admin</title>
     <link rel="stylesheet" href="{{ asset('css/shared.css') }}">
 </head>
 
@@ -21,7 +21,7 @@
 
             <div class="text-center mb-24">
                 <div class="t-display" style="font-size:26px">
-                    gymXpass<span class="t-brand">.</span>
+                    GymXpass<span class="t-brand">.</span>
                 </div>
                 <div class="t-muted" style="font-size:13px;margin-top:4px">Internal admin</div>
             </div>

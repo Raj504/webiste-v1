@@ -36,13 +36,13 @@ class AboutSectionSeeder extends Seeder
     {
         return [
             ['Who we are', [
-                'gymXpass is a day-pass marketplace for gyms in India. A gym publishes what a short stay costs, a traveller books the days they are actually there, and both sides know the price before anybody walks in.',
+                'GymXpass is a day-pass marketplace for gyms in India. A gym publishes what a short stay costs, a traveller books the days they are actually there, and both sides know the price before anybody walks in.',
                 'Running a gym involves more than training members. Pricing a walk-in, keeping a record of who came in and when, and chasing the money afterwards all take time that nobody enjoys spending. We are building the part of that which a marketplace can carry: the booking, the payment and the record.',
                 'Gym owners get a dashboard with their bookings, their check-ins and their earnings in one place, so a short stay is a row in a list rather than a conversation at the desk.',
             ]],
 
             ['Our story', [
-                'gymXpass started with a simple problem: somebody in Rishikesh for five days should not have to pay a full month to train.',
+                'GymXpass started with a simple problem: somebody in Rishikesh for five days should not have to pay a full month to train.',
                 'Before this, the options were to skip training, to argue a daily rate in cash at the front desk, or to buy a month you will use for a week. Gyms did not enjoy it either. A walk-in with no record is awkward to price, awkward to track and impossible to plan around.',
                 'So we built one place where a gym sets its own short-stay prices and a traveller pays them in advance. No membership, no joining fee, and no haggling.',
                 'We are here to make a short stay at a gym an ordinary thing to book, one town at a time.',
@@ -62,7 +62,7 @@ class AboutSectionSeeder extends Seeder
             ]],
 
             ['What we offer', [
-                'gymXpass brings the awkward parts of a short gym stay together in one place.',
+                'GymXpass brings the awkward parts of a short gym stay together in one place.',
                 ['Day, multi-day, weekly and monthly passes, priced by the gym itself',
                  'Payment up front by UPI, so nothing is settled at the desk',
                  'A booking reference and a QR code to check in with',
@@ -71,7 +71,7 @@ class AboutSectionSeeder extends Seeder
                 'Every gym sets its own prices. We do not set them, mark them up at checkout, or add a booking fee at the end. The price on the card is the price paid.',
             ]],
 
-            ['Why gymXpass', [
+            ['Why GymXpass', [
                 'A short stay is the one thing most gyms have never had a good answer for. This is ours.',
                 ['A real price, published in advance',
                  'Paid before arrival, so nothing is argued at the desk',
@@ -81,7 +81,7 @@ class AboutSectionSeeder extends Seeder
             ]],
 
             ['Who we serve', [
-                'gymXpass is built for two people at once.',
+                'GymXpass is built for two people at once.',
                 ['Travellers who train, and who are in a town for days rather than months',
                  'Gym owners who want to sell short stays without the admin that usually comes with them'],
                 'Whether you run a single room with a rack or a floor with a full set of plates, listing is free and the prices stay yours.',

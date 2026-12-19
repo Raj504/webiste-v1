@@ -29,7 +29,7 @@ class OtpMail extends Mailable
 
     public function build()
     {
-        return $this->subject($this->code . ' is your gymXpass verification code')
+        return $this->subject($this->code . ' is your GymXpass verification code')
             ->view('emails.otp');
     }
 }

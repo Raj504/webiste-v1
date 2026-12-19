@@ -12,7 +12,7 @@
                 <table role="presentation" width="480" cellpadding="0" cellspacing="0" style="background:#ffffff;border-radius:8px;overflow:hidden;">
                     <tr>
                         <td style="background:#FF5C1A;padding:24px 32px;">
-                            <span style="color:#ffffff;font-size:20px;font-weight:bold;">gymXpass</span>
+                            <span style="color:#ffffff;font-size:20px;font-weight:bold;">GymXpass</span>
                         </td>
                     </tr>
                     <tr>
@@ -37,7 +37,7 @@
                     </tr>
                     <tr>
                         <td style="padding:16px 32px;background:#f9f9f9;">
-                            <span style="font-size:12px;color:#999999;">Sent by gymXpass. Please do not reply to this email.</span>
+                            <span style="font-size:12px;color:#999999;">Sent by GymXpass. Please do not reply to this email.</span>
                         </td>
                     </tr>
                 </table>

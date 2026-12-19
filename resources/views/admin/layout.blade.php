@@ -21,7 +21,7 @@
     <meta name="viewport" content="width=device-width,initial-scale=1.0">
     {{-- Admin pages are behind a password and must never be indexed. --}}
     <meta name="robots" content="noindex,nofollow">
-    <title>@yield('title') – gymXpass Admin</title>
+    <title>@yield('title') – GymXpass Admin</title>
     <link rel="stylesheet" href="{{ asset('css/shared.css') }}">
 </head>
 

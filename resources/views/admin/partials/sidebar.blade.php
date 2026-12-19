@@ -8,7 +8,7 @@
 --}}
 <aside class="sidebar">
     <div class="sidebar__logo">
-        <span class="sidebar__wordmark">gymXpass<span>.</span></span>
+        <span class="sidebar__wordmark">GymXpass<span>.</span></span>
         <span class="sidebar__badge">Admin</span>
     </div>
 
