@@ -19,9 +19,11 @@ use Symfony\Component\HttpFoundation\Response;
  *
  *   1. It still has a live row in admin_impersonations, inside its time limit.
  *      Sanctum 2 has no token expiry of its own, so the limit is enforced here.
- *   2. It only reads. Anything other than GET or HEAD is refused, so a support
- *      visit cannot change a plan, a price or a member by accident.
- *   3. The one exception is logging out, which the Exit button needs.
+ *   2. If the visit was opened view only (the default), it only reads.
+ *      Anything other than GET or HEAD is refused, so a support visit cannot
+ *      change a plan, a price or a member by accident. A visit opened with
+ *      "Allow changes" skips this check.
+ *   3. Logging out is always allowed, which the Exit button needs.
  */
 class ImpersonationGuard
 {
@@ -55,7 +57,7 @@ class ImpersonationGuard
 
         $isRead = in_array($request->method(), ['GET', 'HEAD'], true);
 
-        if (!$isRead && !$request->is('api/auth/logout')) {
+        if ($record->read_only && !$isRead && !$request->is('api/auth/logout')) {
             return response()->json([
                 'success' => false,
                 'code'    => 'impersonation_read_only',

@@ -24,6 +24,7 @@ class AdminImpersonation extends Model
     protected $fillable = [
         'admin_name',
         'reason',
+        'read_only',
         'gym_id',
         'owner_id',
         'gym_name',
@@ -40,6 +41,7 @@ class AdminImpersonation extends Model
     ];
 
     protected $casts = [
+        'read_only'       => 'boolean',
         'code_expires_at' => 'datetime',
         'started_at'      => 'datetime',
         'expires_at'      => 'datetime',

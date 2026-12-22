@@ -26,6 +26,7 @@
                     <th>Who</th>
                     <th>Gym</th>
                     <th>Reason</th>
+                    <th>Mode</th>
                     <th>Status</th>
                     <th>IP address</th>
                 </tr>
@@ -62,6 +63,13 @@
                         </td>
                         <td style="max-width:320px;font-size:13px">{{ $visit->reason }}</td>
                         <td>
+                            @if ($visit->read_only)
+                                <span class="pill pill--grey">View only</span>
+                            @else
+                                <span class="pill pill--red">Changes allowed</span>
+                            @endif
+                        </td>
+                        <td>
                             <span class="pill {{ $pillClass }}">{{ $labelText }}</span>
                             @if ($visit->started_at)
                                 <br>
@@ -80,7 +88,7 @@
                     </tr>
                 @empty
                     <tr>
-                        <td colspan="6" class="t-muted text-center" style="padding:32px">
+                        <td colspan="7" class="t-muted text-center" style="padding:32px">
                             No one has opened an owner account yet.
                         </td>
                     </tr>

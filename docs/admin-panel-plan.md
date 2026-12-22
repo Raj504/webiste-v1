@@ -221,7 +221,7 @@ The customer success team needed to open a gym owner's account to see an owner's
 - Routes: `POST /admin/gyms/{gym}/impersonate`, `GET /admin/impersonations`, and the public `POST /api/admin/impersonation/exchange`.
 - `ImpersonationGuard` runs behind `auth:sanctum` for the whole API group. It does nothing for normal tokens.
 - **Known limit:** the "who" is a name typed into a box, because there is still one shared admin password. The day that matters (a dispute about who opened an account), build the per-person login from "Later, or never" below and replace the box with it.
-- Not built: a "changes allowed" mode. Read-only was the ask; if the team ever needs to fix something for an owner, add a column and relax the guard for that row.
+- **Changes allowed (added the same day):** an optional "Allow changes" tick on the button, stored as `admin_impersonations.read_only` (default true, migration `2026_12_22_100000`). View only stays the default. A write visit's individual changes are not logged, only that the visit happened and who opened it; log each write request if that ever matters.
 
 ### Phase 2 — only if it is actually hurting
 

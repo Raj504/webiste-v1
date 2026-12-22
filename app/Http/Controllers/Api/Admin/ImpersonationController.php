@@ -63,7 +63,7 @@ class ImpersonationController extends Controller
                 'gym_id'     => $record->gym_id,
                 'gym_name'   => $record->gym_name,
                 'owner_name' => $record->owner_name,
-                'read_only'  => true,
+                'read_only'  => (bool) $record->read_only,
                 'expires_at' => $record->expires_at->toIso8601String(),
                 'exit_url'   => route('admin.gyms.show', $record->gym_id),
             ],

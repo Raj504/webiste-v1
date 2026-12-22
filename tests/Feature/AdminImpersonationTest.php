@@ -60,12 +60,18 @@ class AdminImpersonationTest extends TestCase
     }
 
     /** Presses the button and returns the plain code from the redirect. */
-    private function startVisit(): string
+    private function startVisit(bool $allowChanges = false): string
     {
-        $response = $this->asAdmin()->post(route('admin.gyms.impersonate', $this->gym), [
+        $fields = [
             'admin_name' => 'Asha',
             'reason'     => 'Ticket 123: cannot see bookings',
-        ]);
+        ];
+
+        if ($allowChanges) {
+            $fields['allow_changes'] = '1';
+        }
+
+        $response = $this->asAdmin()->post(route('admin.gyms.impersonate', $this->gym), $fields);
 
         $response->assertRedirect();
         parse_str(parse_url($response->headers->get('Location'), PHP_URL_QUERY), $query);
@@ -169,6 +175,34 @@ class AdminImpersonationTest extends TestCase
             ->assertJsonPath('code', 'impersonation_read_only');
     }
 
+    public function test_a_visit_is_view_only_unless_changes_were_allowed(): void
+    {
+        $this->startVisit();
+
+        $this->assertTrue(AdminImpersonation::first()->read_only);
+    }
+
+    public function test_a_visit_opened_with_changes_allowed_can_change_things(): void
+    {
+        $response = $this->exchange($this->startVisit(true));
+
+        $response->assertOk()->assertJsonPath('data.impersonation.read_only', false);
+        $this->assertFalse(AdminImpersonation::first()->read_only);
+
+        // The POST that is refused with 403 in a view only visit goes through.
+        $this->api($response->json('data.access_token'), 'POST', '/api/owner/gym/qr-code/regenerate')
+            ->assertOk();
+    }
+
+    public function test_a_visit_with_changes_allowed_still_ends_at_its_time_limit(): void
+    {
+        $token = $this->exchange($this->startVisit(true))->json('data.access_token');
+
+        AdminImpersonation::query()->update(['expires_at' => now()->subMinute()]);
+
+        $this->api($token, 'POST', '/api/owner/gym/qr-code/regenerate')->assertStatus(401);
+    }
+
     public function test_exit_signs_out_and_is_written_to_the_log(): void
     {
         $token = $this->exchange($this->startVisit())->json('data.access_token');
@@ -223,7 +257,8 @@ class AdminImpersonationTest extends TestCase
             ->assertSee('Asha')
             ->assertSee('Test Gym')
             ->assertSee('Ticket 123: cannot see bookings')
-            ->assertSee('Open now');
+            ->assertSee('Open now')
+            ->assertSee('View only');
     }
 
     public function test_the_gym_page_shows_the_login_as_owner_form(): void

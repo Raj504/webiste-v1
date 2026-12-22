@@ -14,8 +14,9 @@ use Illuminate\View\View;
  * "Log in as owner": lets the customer success team open a gym owner's
  * account on the website to see what the owner sees, and keeps a log of it.
  *
- * What the team gets is a read-only session for 60 minutes. See
- * ImpersonationGuard for how that is enforced.
+ * What the team gets is a 60 minute session, view only unless they ticked
+ * "Allow changes" on the button. See ImpersonationGuard for how that is
+ * enforced.
  */
 class ImpersonationController extends Controller
 {
@@ -38,6 +39,8 @@ class ImpersonationController extends Controller
         $validated = $request->validate([
             'admin_name' => ['required', 'string', 'max:100'],
             'reason'     => ['required', 'string', 'min:5', 'max:500'],
+            // The "Allow changes" checkbox. Not ticked = not sent = view only.
+            'allow_changes' => ['nullable', 'boolean'],
         ]);
 
         $owner = $gym->owner;
@@ -56,6 +59,7 @@ class ImpersonationController extends Controller
             $owner,
             $adminName,
             trim($validated['reason']),
+            !$request->boolean('allow_changes'),
             $request,
         );
 

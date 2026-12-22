@@ -61,8 +61,8 @@
             @if ($gym->owner)
                 <p class="t-muted mb-20" style="font-size:13px">
                     Opens the website as {{ $gym->owner->name }}, to see what they see.
-                    View only, nothing can be changed, and it stops after 60 minutes.
-                    Every visit is written to the access log with your name and the reason.
+                    It stops after 60 minutes and is view only unless you tick "Allow changes".
+                    Every visit is written to the access log with your name, the reason and which mode you chose.
                 </p>
 
                 <form method="POST" action="{{ route('admin.gyms.impersonate', $gym) }}" target="_blank">
@@ -81,8 +81,14 @@
                                    placeholder="Ticket number or a short reason"
                                    value="{{ old('reason') }}">
                         </div>
+                        <label style="display:flex;align-items:center;gap:6px;font-size:13px;padding-bottom:10px">
+                            <input type="checkbox" name="allow_changes" value="1">
+                            Allow changes
+                        </label>
                         <button type="submit" class="btn btn--primary btn--sm"
-                                onclick="return confirm('Open {{ addslashes($gym->owner->name) }}'s account? This is written to the access log.')">
+                                onclick="return confirm(this.form.allow_changes.checked
+                                    ? 'Open the account of {{ addslashes($gym->owner->name) }} WITH CHANGES ALLOWED? Anything you change is a real change to their gym. This is written to the access log.'
+                                    : 'Open the account of {{ addslashes($gym->owner->name) }}, view only? This is written to the access log.')">
                             Log in as owner
                         </button>
                     </div>

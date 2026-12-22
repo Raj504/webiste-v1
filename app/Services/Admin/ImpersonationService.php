@@ -27,13 +27,14 @@ class ImpersonationService
      *
      * The caller has already checked that the gym has an owner.
      */
-    public function start(Gym $gym, User $owner, string $adminName, string $reason, Request $request): string
+    public function start(Gym $gym, User $owner, string $adminName, string $reason, bool $readOnly, Request $request): string
     {
         $code = Str::random(48);
 
         AdminImpersonation::create([
             'admin_name'      => $adminName,
             'reason'          => $reason,
+            'read_only'       => $readOnly,
             'gym_id'          => $gym->id,
             'owner_id'        => $owner->id,
             'gym_name'        => $gym->name,
