@@ -9,6 +9,7 @@ use App\Http\Controllers\Admin\AuthController as AdminAuthController;
 // imported above. Same short name, two different controllers.
 use App\Http\Controllers\Admin\GymController as AdminGymController;
 use App\Http\Controllers\Admin\BookingController as AdminBookingController;
+use App\Http\Controllers\Admin\ImpersonationController as AdminImpersonationController;
 use App\Http\Controllers\Admin\AboutSectionController as AdminAboutSectionController;
 use App\Http\Controllers\Admin\ContentImageController as AdminContentImageController;
 use App\Http\Controllers\Admin\BlogPostController as AdminBlogPostController;
@@ -78,6 +79,14 @@ Route::middleware(['admin.auth', 'throttle:60,1'])->prefix('admin')->group(funct
     Route::get('/gyms', [AdminGymController::class, 'index'])->name('admin.gyms');
     Route::get('/gyms/{gym}', [AdminGymController::class, 'show'])->name('admin.gyms.show');
     Route::post('/gyms/{gym}/status', [AdminGymController::class, 'updateStatus'])->name('admin.gyms.status');
+
+    // "Log in as owner" for the customer success team, and the log of it.
+    // The POST is throttled harder than the page group: each press writes a
+    // row and makes a working code.
+    Route::post('/gyms/{gym}/impersonate', [AdminImpersonationController::class, 'store'])
+        ->middleware('throttle:10,1')
+        ->name('admin.gyms.impersonate');
+    Route::get('/impersonations', [AdminImpersonationController::class, 'index'])->name('admin.impersonations');
 
     Route::get('/bookings', [AdminBookingController::class, 'index'])->name('admin.bookings');
 

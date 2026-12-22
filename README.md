@@ -49,13 +49,16 @@ gym-website/                  ← Laravel project root
 │   │   │   │   ├── BookingController.php         ← create order, verify payment
 │   │   │   │   ├── RazorpayWebhookController.php ← backend safety net for payment activation
 │   │   │   │   └── NearbyGymController.php       ← haversine gym search
+│   │   │   ├── Api/Admin/ImpersonationController.php ← swaps the one-time code for an owner token
 │   │   │   ├── Admin/                            ← internal admin panel (Raj only)
 │   │   │   │   ├── SettlementController.php      ← payout tracking
 │   │   │   │   ├── GymController.php             ← gym listings, pause / reactivate
-│   │   │   │   └── BookingController.php         ← read-only booking oversight
+│   │   │   │   ├── BookingController.php         ← read-only booking oversight
+│   │   │   │   └── ImpersonationController.php   ← "Log in as owner" + the access log
 │   │   │   └── GymController.php                 ← show, update, operating hours
 │   │   ├── Middleware/
-│   │   │   └── AdminAuth.php                     ← gates /admin/* on a signed-in session
+│   │   │   ├── AdminAuth.php                     ← gates /admin/* on a signed-in session
+│   │   │   └── ImpersonationGuard.php            ← time limit + read-only for "Log in as owner" tokens
 │   │   └── Requests/Owner/
 │   │       ├── CreateGymPlanRequest.php / UpdateGymPlanRequest.php
 │   │       ├── SyncAmenitiesRequest.php / AddCustomAmenityRequest.php
@@ -385,12 +388,20 @@ GET    /owner/gym/payouts                     settlement history, paginated
 GET    /owner/gym/payouts/summary             lifetime earnings, pending amount, commission, UPI id
 ```
 
+### Admin impersonation (API, public)
+
+```
+POST /api/admin/impersonation/exchange        { code } -> owner token + "impersonation" block (throttle:10,1)
+```
+
 ### Internal admin (web routes, session login via `admin.auth` — not Sanctum)
 
 ```
 GET  /admin/gyms                              gym listings (filter ?status=active|paused)
 GET  /admin/gyms/{gym}                        one listing in full — owner, location, pricing, photos, hours
 POST /admin/gyms/{gym}/status                 pause a live gym, or put a paused one back
+POST /admin/gyms/{gym}/impersonate            "Log in as owner": logs the visit, redirects to the website (throttle:10,1)
+GET  /admin/impersonations                    the access log (filter ?gym_id=)
 
 GET  /admin/bookings                          every booking, read-only
                                               (filter ?status= &gym_id= &from= &to= &q=)
@@ -516,6 +527,15 @@ The public side is read-only — `GET /api/blog-posts` and `GET /api/blog-posts/
 Only the writing comes from here. The hero, the booking steps, the partner terms and the list of live cities stay in the frontend, because they are product facts with layouts of their own rather than writing. If no sections exist, or the backend is unreachable, the page simply shows those designed parts and nothing else.
 
 The writing box is the same editor as the blog — `resources/views/admin/partials/writing-field.blade.php`, included by both forms so they cannot drift — and the same `RichDocument` allowlist runs on save. `GET /api/about` sends the sections, and the frontend reads them on every request, so an edit is on the website the moment it is saved. `database/seeders/AboutSectionSeeder.php` holds the first draft of that prose; it is history once the page has been edited, and running it twice would add everything twice.
+
+**Log in as owner** (button on `/admin/gyms/{gym}`, log at `/admin/impersonations`) — lets the customer success team open a gym owner's account on the website to see what the owner sees. How it works:
+
+1. On the gym page the team member types their name and a reason (both required) and presses the button. `Admin\ImpersonationController::store` writes a row to `admin_impersonations` and redirects the browser to `{FRONTEND_URL}/impersonate?code=...`. The code is random, works for 60 seconds, works once, and only its sha256 hash is stored.
+2. The website's `/impersonate` page calls `POST /api/admin/impersonation/exchange`, gets a normal Sanctum owner token (named `impersonation`) and shows a "viewing as" banner. The exchange is a single `UPDATE ... WHERE started_at IS NULL`, so two requests with the same code cannot both win.
+3. `ImpersonationGuard` (in the `auth:sanctum` route group) checks every request made with that token: the row must be live and inside its **60 minute** limit (Sanctum 2 has no token expiry of its own), and the session is **read-only** — anything but GET/HEAD gets 403 `impersonation_read_only`, except `POST /api/auth/logout`, which the Exit button needs. Normal tokens pass straight through.
+4. Exit, or running out of time, fills in `ended_at` / `ended_how` (`signed_out` or `expired`) on the log row and deletes the token.
+
+The log keeps who (name typed in), which gym and owner, why, when the link was made, opened and ended, and the IP and browser of the admin request. No foreign keys, on purpose: the audit trail has to outlive the gym, the owner and the token. **"Who" is only as honest as the person typing it** — the panel still has one shared password, so the name is not proof; the IP is the check. A per-person admin login is the real fix and is still in the "later" list of `docs/admin-panel-plan.md`. Covered by `tests/Feature/AdminImpersonationTest.php`, which runs `migrate:fresh` and so skips itself on anything but SQLite.
 
 **Settlements** (`/admin/settlements`) — mark a gym-owner payout as paid after sending the UPI transfer by hand. The checkbox just updates `settlements.payout_status`; it does not move money.
 

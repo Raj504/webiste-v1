@@ -17,6 +17,10 @@
            class="sidebar__item {{ request()->routeIs('admin.gyms*') ? 'is-active' : '' }}">
             <span class="sidebar__item-icon">🏋️</span> Gyms
         </a>
+        <a href="{{ route('admin.impersonations') }}"
+           class="sidebar__item {{ request()->routeIs('admin.impersonations') ? 'is-active' : '' }}">
+            <span class="sidebar__item-icon">🔑</span> Access log
+        </a>
         <a href="{{ route('admin.bookings') }}"
            class="sidebar__item {{ request()->routeIs('admin.bookings') ? 'is-active' : '' }}">
             <span class="sidebar__item-icon">📅</span> Bookings

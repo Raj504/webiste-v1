@@ -47,6 +47,52 @@
         </div>
     </div>
 
+    {{-- Support access. Opens the owner's account on the website, read only,
+         for 60 minutes, and writes a row to the access log. target="_blank" so
+         this page stays open to come back to. --}}
+    <div class="panel mb-20">
+        <div class="panel__header">
+            <div class="panel__title">Log in as owner</div>
+            <a href="{{ route('admin.impersonations', ['gym_id' => $gym->id]) }}" class="btn btn--ghost btn--sm">
+                Access log for this gym
+            </a>
+        </div>
+        <div class="panel__body">
+            @if ($gym->owner)
+                <p class="t-muted mb-20" style="font-size:13px">
+                    Opens the website as {{ $gym->owner->name }}, to see what they see.
+                    View only, nothing can be changed, and it stops after 60 minutes.
+                    Every visit is written to the access log with your name and the reason.
+                </p>
+
+                <form method="POST" action="{{ route('admin.gyms.impersonate', $gym) }}" target="_blank">
+                    @csrf
+                    <div class="flex gap-12 flex-wrap items-end">
+                        <div class="field" style="margin:0;width:200px">
+                            <label class="field__label" for="admin_name">Your name</label>
+                            <input class="field__input" type="text" id="admin_name" name="admin_name"
+                                   maxlength="100" required
+                                   value="{{ old('admin_name', session('admin_operator_name')) }}">
+                        </div>
+                        <div class="field" style="margin:0;flex:1;min-width:260px">
+                            <label class="field__label" for="reason">Why are you opening this account?</label>
+                            <input class="field__input" type="text" id="reason" name="reason"
+                                   minlength="5" maxlength="500" required
+                                   placeholder="Ticket number or a short reason"
+                                   value="{{ old('reason') }}">
+                        </div>
+                        <button type="submit" class="btn btn--primary btn--sm"
+                                onclick="return confirm('Open {{ addslashes($gym->owner->name) }}'s account? This is written to the access log.')">
+                            Log in as owner
+                        </button>
+                    </div>
+                </form>
+            @else
+                <p class="t-muted" style="font-size:13px">This gym has no owner account to open.</p>
+            @endif
+        </div>
+    </div>
+
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:20px;align-items:start">
 
         {{-- Owner --}}

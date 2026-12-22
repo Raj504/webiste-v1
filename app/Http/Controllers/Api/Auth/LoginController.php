@@ -9,6 +9,8 @@ use App\Http\Requests\Auth\LoginRequest;
 use App\Http\Requests\Auth\OwnerLoginRequest;
 use App\Http\Requests\Auth\SendOtpRequest;
 use App\Http\Requests\Auth\SendOwnerOtpRequest;
+use App\Models\AdminImpersonation;
+use App\Services\Admin\ImpersonationService;
 use App\Services\Auth\LoginService;
 use App\Services\Auth\OtpService;
 use Illuminate\Http\JsonResponse;
@@ -239,8 +241,16 @@ class LoginController extends Controller
 
     public function logout(Request $request): JsonResponse
     {
+        $token = $request->user()->currentAccessToken();
+
+        // The Exit button of an admin's "Log in as owner" session ends up
+        // here too. Say so in the access log before the token goes.
+        if ($token->name === AdminImpersonation::TOKEN_NAME) {
+            app(ImpersonationService::class)->end($token->id, 'signed_out');
+        }
+
         // Delete only the token used in this request
-        $request->user()->currentAccessToken()->delete();
+        $token->delete();
 
         return ApiResponse::ok(
             'logged_out',

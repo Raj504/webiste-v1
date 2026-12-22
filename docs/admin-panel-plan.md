@@ -213,6 +213,16 @@ HTTP basic auth was replaced with a login page, because basic auth has no log ou
 
 Verified locally: a gated page redirects to the login page when signed out, a wrong password gives one generic message without saying which field was wrong, the right password lands on the page originally asked for, the session id changes on login, the sixth login attempt in a minute returns 429, and after signing out the gated pages redirect again.
 
+### Added later — "Log in as owner", 22 Dec 2026
+
+The customer success team needed to open a gym owner's account to see an owner's problem for themselves, with a record of who did it. Built as read-only, 60 minutes, one-time link; see the "Log in as owner" paragraph of the README's Admin Panel section for how it works.
+
+- One table, `admin_impersonations`, no foreign keys (an audit log should outlive what it points at). Only added to and filled in, never deleted from.
+- Routes: `POST /admin/gyms/{gym}/impersonate`, `GET /admin/impersonations`, and the public `POST /api/admin/impersonation/exchange`.
+- `ImpersonationGuard` runs behind `auth:sanctum` for the whole API group. It does nothing for normal tokens.
+- **Known limit:** the "who" is a name typed into a box, because there is still one shared admin password. The day that matters (a dispute about who opened an account), build the per-person login from "Later, or never" below and replace the box with it.
+- Not built: a "changes allowed" mode. Read-only was the ask; if the team ever needs to fix something for an owner, add a column and relax the guard for that row.
+
 ### Phase 2 — only if it is actually hurting
 
 8. `reviews.hidden_at`, filtering in **both** `ReviewController::publicIndex` and `ReviewController::summary`, and an `admin/reviews` page.

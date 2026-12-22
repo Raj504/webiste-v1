@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\Admin\ImpersonationController;
 use App\Http\Controllers\Api\Auth\AuthController;
 use App\Http\Controllers\Api\Auth\LoginController;
 use App\Http\Controllers\Api\Auth\ProfileController;
@@ -90,7 +91,15 @@ Route::get('/blog-posts/{slug}',  [BlogPostController::class, 'show']);
 
 Route::post('/webhooks/razorpay', [RazorpayWebhookController::class, 'handle']);
 
-Route::middleware('auth:sanctum')->group(function () {
+// The website's half of the admin panel's "Log in as owner". Public, because
+// the website has no token yet - the one-time code is the credential. The
+// throttle caps guessing: 10 tries a minute per IP against a 48 character code.
+Route::post('/admin/impersonation/exchange', [ImpersonationController::class, 'exchange'])
+    ->middleware('throttle:10,1');
+
+// impersonation.guard lets normal tokens straight through. It only does
+// something for a token made by "Log in as owner": time limit and read-only.
+Route::middleware(['auth:sanctum', 'impersonation.guard'])->group(function () {
 
     Route::prefix('auth')->group(function () {
         Route::post('logout', [LoginController::class, 'logout']);
