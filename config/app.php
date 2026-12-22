@@ -58,7 +58,14 @@ return [
 
     // The Next.js app's own URL — needed for links (e.g. the QR check-in
     // URL) that must open in the frontend, not this API.
-    'frontend_url' => env('FRONTEND_URL', 'http://localhost:3000'),
+    //
+    // Two addresses, picked by APP_ENV: FRONTEND_URL when APP_ENV is "local"
+    // (your own machine), FRONTEND_URL_LIVE for everything else (the server).
+    // If FRONTEND_URL_LIVE is missing on the server it falls back to
+    // FRONTEND_URL, so an old .env keeps working as it did.
+    'frontend_url' => env('APP_ENV', 'production') === 'local'
+        ? env('FRONTEND_URL', 'http://localhost:3000')
+        : env('FRONTEND_URL_LIVE', env('FRONTEND_URL', 'http://localhost:3000')),
 
     /*
     |--------------------------------------------------------------------------
